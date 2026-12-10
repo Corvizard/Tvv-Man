@@ -1,0 +1,100 @@
+# =============================================================================
+# shows.yaml — a channel's schedule (example)
+# =============================================================================
+#
+# You don't have to write this by hand: "New channel" in TVV Man creates one,
+# and "Schedule" on a channel edits it as a form, with a dry run to try it.
+# This file shows every option for those who prefer text. Changes apply
+# without restarting the channel.
+#
+# Names must match folder names in your media folder (capitals don't matter).
+
+# =============================================================================
+# SHOWS — which shows are on the channel, and how each plays its episodes
+# =============================================================================
+#
+# playback_mode:         sequential (file-name order) | random (shuffled)
+# audio_track:           0 = first sound track, 1 = second, ...
+# subtitle_track:        -1 = none, 0 = first subtitle track, ...
+# reset_episodes_after:  when already-played episodes may come round again
+#     all    once every episode has played, start over        (the default)
+#     never  never — the show stops coming up when it runs out
+#     N      after N episodes have played, any may play again
+
+shows:
+
+  Show_One:
+    playback_mode: sequential
+    audio_track: 0
+    subtitle_track: -1
+    reset_episodes_after: all
+
+  Show_Two:
+    playback_mode: random
+
+  Show_Three:
+    playback_mode: random
+    audio_track: 1                 # second sound track (a dub, say)
+    subtitle_track: 0              # draw the first subtitle track on the picture
+    reset_episodes_after: 10
+
+# =============================================================================
+# INTERMISSIONS — which intermission types the channel uses (optional)
+# =============================================================================
+#
+# Each folder inside your intermissions folder is a TYPE; the folders inside
+# a type are its GROUPS. List the types this channel uses: an "any
+# intermission" step draws on these. Leave the section out to use them all.
+#
+# reset_episodes_after:  as for shows, for a group's clips (default: all)
+
+intermissions:
+  short: {}
+  long:
+    reset_episodes_after: never    # each special plays once, then no more
+
+# =============================================================================
+# SCHEDULE — what plays, in order, forever
+# =============================================================================
+#
+# Each step is a show step or an intermission step.
+#
+# A step can NAME one thing:
+#     - show: Show_One                  that show's next episode
+#     - intermission: short/bumpers     a clip from that group
+#
+# or CHOOSE between several:
+#     - show: [Show_One, Show_Two]      one of these
+#     - show: random                    any show on the channel
+#     - intermission: short             a clip from one of that type's groups
+#     - intermission: [short, long/specials]
+#     - intermission: random            any type the channel uses
+#
+# A step that chooses follows a ROTATION rule for how soon the same one may
+# come up again:
+#     round   each gets a turn before any repeats, and never the same one
+#             twice in a row                                  (the default)
+#     free    any of them, at any time
+#     N       not again until N others have been picked
+#
+# To state the rule, or give one candidate a different rule, write the step
+# in full:
+#     - show:
+#         from: [Show_One, Show_Two, Show_Three]     # or: all
+#         rotation: 2
+#         overrides: {Show_Three: free}
+#
+# The rotation belongs to the SET being chosen from. Steps that choose from
+# the same set take turns together (three "show: random" steps are one
+# rotation); a step choosing from a different set is not affected by them.
+
+schedule:
+  - show: Show_One
+  - intermission: short
+  - show: [Show_Two, Show_Three]
+  - intermission: short/bumpers
+  - show:
+      from: all
+      rotation: 1
+      overrides: {Show_Two: free}
+  - intermission: {from: [short, long/specials], rotation: free}

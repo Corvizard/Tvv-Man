@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<!--
+  viewer.html — the master viewer page
+  =====================================
+  Every channel's public page is this file, unless the channel folder has
+  its own page.html (create one from the console: channel → Page → Custom
+  layout), in which case that file is used for that channel instead.
+
+  TEXT AND PICTURES come from the channel's page settings (channel → Page
+  in the console), not from this file. The server hands them to the page as
+  `window.PAGE`, and the small "fill in the page" script below puts them
+  into any element marked like this:
+
+      <h1 data-page="title"></h1>            text
+      <img data-page-src="banner">           picture
+      <nav data-page-links></nav>            the channel's buttons
+
+  An element whose value is empty is hidden, so unused parts leave no gap.
+  A custom page.html can move these anywhere, drop some, or add its own
+  content around them. The only fixed requirements are the <video id="video">
+  element and the player script at the bottom.
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TVV-Man</title>
+    <style>
+        :root { --accent: #7c6ee6; }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #0a0a0c; color: #f2f2f5;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            display: flex; justify-content: center; padding: 20px;
+        }
+        .page { width: 100%; max-width: 1280px; }
+
+        .masthead { text-align: center; margin-bottom: 16px; }
+        .masthead img { max-width: 100%; max-height: 180px; border-radius: 10px; margin-bottom: 12px; }
+        .masthead h1 { font-size: 2rem; color: var(--accent); }
+        .masthead p { color: #9a9aa8; margin-top: 4px; }
+
+        .screen { background: #000; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+        /* Capped in height so the control bar stays on screen without scrolling. */
+        .screen video { width: 100%; max-height: 74vh; display: block; aspect-ratio: 16 / 9; background: #000; }
+
+        /* Fullscreen: the picture fills the whole screen (the 74vh cap above is
+           for the page, where the controls must stay in view). The control bar
+           lies over the bottom of the picture and fades out when idle. */
+        .screen:fullscreen { width: 100vw; height: 100vh; border-radius: 0; }
+        .screen:fullscreen video {
+            width: 100%; height: 100%; max-height: none; aspect-ratio: auto; object-fit: contain;
+        }
+        .screen:fullscreen .bar {
+            position: absolute; left: 0; right: 0; bottom: 0;
+            background: rgba(21, 21, 27, .82); transition: opacity .3s;
+        }
+        .screen.idle:fullscreen .bar { opacity: 0; pointer-events: none; }
+        .screen.idle:fullscreen { cursor: none; }
+        .screen { position: relative; }
+
+        .bar { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: #15151b; flex-wrap: wrap; }
+        .bar button {
+            background: #23232d; color: #f2f2f5; border: 1px solid #33333f; border-radius: 6px;
+            padding: 6px 12px; font: inherit; font-size: .85rem; cursor: pointer;
+        }
+        .bar button:hover { border-color: var(--accent); }
+        .bar .spacer { flex: 1; }
+        .bar input[type=range] { width: 110px; accent-color: var(--accent); }
+        #status { font-size: .8rem; color: #9a9aa8; }
+
+        /* LIVE button: lit when the page is holding you at the live point. */
+        #live { font-weight: 600; letter-spacing: .04em; }
+        #live.on { background: #c0392b; border-color: #c0392b; }
+        #live.on::before { content: "● "; }
+
+        .description { margin: 18px 4px 0; color: #c9c9d4; line-height: 1.6; white-space: pre-line; }
+        .links { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 4px 0; }
+        .links a {
+            padding: 9px 16px; border-radius: 8px; text-decoration: none; font-size: .9rem;
+            color: #fff; background: var(--accent);
+        }
+        .links a:hover { filter: brightness(1.15); }
+
+        .error { display: none; margin-top: 16px; padding: 12px 14px; border-radius: 8px; background: #3a1518; color: #ffb4b4; font-size: .9rem; }
+        [hidden] { display: none !important; }
+    </style>
+</head>
+<body>
+    <div class="page">
+        <header class="masthead">
+            <img data-page-src="banner" alt="">
+            <h1 data-page="title"></h1>
+            <p data-page="tagline"></p>
+        </header>
+
+        <div class="screen">
+            <!-- No "controls": this is a broadcast, not a file. There is no
+                 seek bar; the buttons below are the only controls. -->
+            <video id="video" autoplay muted playsinline oncontextmenu="return false"></video>
+            <div class="bar">
+                <button id="live" title="LIVE keeps you at the same moment as everyone else. Turn it off to let playback fall behind instead of catching up.">LIVE</button>
+                <span id="status">Loading…</span>
+                <span id="latency" hidden></span>
+                <span class="spacer"></span>
+                <button id="mute">Unmute</button>
+                <input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+                <button id="popout" hidden title="Keep watching in a small window that stays on top while you use other tabs and programs">Pop out</button>
+                <button id="fullscreen">Fullscreen</button>
+            </div>
+        </div>
+
+        <p class="description" data-page="description"></p>
+        <nav class="links" data-page-links></nav>
+
+        <div class="error" id="error"></div>
+    </div>
+
+    <!-- Bundled copy (hls.js, Apache-2.0) so playback needs no internet access. -->
+    <script src="/hls.min.js"></script>
+
+    <!-- ================= Fill in the page from the channel's settings ================= -->
+    <script>
+        const page = window.PAGE || {};
+        document.title = page.title || 'TVV-Man';
+        if (page.accent) document.documentElement.style.setProperty("--accent", page.accent);
+
+        document.querySelectorAll('[data-page]').forEach(el => {
+            const value = page[el.dataset.page];
+            if (value) el.textContent = value; else el.hidden = true;
+        });
+        document.querySelectorAll('[data-page-src]').forEach(el => {
+            const value = page[el.dataset.pageSrc];
+            if (value) el.src = value; else el.hidden = true;
+        });
+        document.querySelectorAll('[data-page-links]').forEach(el => {
+            const links = page.links || [];
+            if (!links.length) { el.hidden = true; return; }
+            links.forEach(link => {
+                const a = document.createElement('a');
+                a.textContent = link.label; a.href = link.url;
+                a.target = '_blank'; a.rel = 'noopener';
+                el.appendChild(a);
+            });
+        });
+    </script>
+
+    <!-- ================= Player ================= -->
+    <script>
+        const video    = document.getElementById('video');
+        const statusEl = document.getElementById('status');
+        const errorEl  = document.getElementById('error');
+        const liveBtn  = document.getElementById('live');
+        const muteBtn  = document.getElementById('mute');
+
+        const streamUrl = new URL('stream.m3u8', window.location.href).href;
+
+        function showError(message) {
+            errorEl.textContent = message;
+            errorEl.style.display = 'block';
+            statusEl.textContent = 'Off air';
+        }
+        function clearError() { errorEl.style.display = 'none'; }
+
+        // ---- Sound and fullscreen -------------------------------------------
+        // Browsers only allow a page to start with sound after the viewer has
+        // interacted with it, so playback begins muted and this button unmutes.
+        function showMute() { muteBtn.textContent = video.muted ? 'Unmute' : 'Mute'; }
+        muteBtn.onclick = () => { video.muted = !video.muted; showMute(); };
+        document.getElementById('volume').oninput = e => {
+            video.volume = +e.target.value;
+            if (video.muted && video.volume > 0) { video.muted = false; showMute(); }
+        };
+        // Fullscreen is the player and its control bar together, not the bare
+        // video: the browser's own fullscreen video player would bring back a
+        // seek bar. iPhones can't make anything but a video fullscreen, so
+        // there — and only there — the phone's own player is used.
+        const screenEl = document.querySelector('.screen');
+        const fullscreenBtn = document.getElementById('fullscreen');
+        fullscreenBtn.onclick = async () => {
+            if (document.fullscreenElement) { document.exitFullscreen(); return; }
+            if (!screenEl.requestFullscreen) {
+                if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+                return;
+            }
+            try {
+                await screenEl.requestFullscreen();
+                // On a phone, turn to landscape with it. Not possible
+                // everywhere (desktops refuse); that's fine.
+                await screen.orientation.lock('landscape');
+            } catch (e) { /* refused or unsupported */ }
+        };
+        document.addEventListener('fullscreenchange', () => {
+            fullscreenBtn.textContent = document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen';
+            if (!document.fullscreenElement) {
+                screenEl.classList.remove('idle');
+                try { screen.orientation.unlock(); } catch (e) {}
+            } else wake();
+        });
+
+        // In fullscreen the bar fades after a few idle seconds and comes back
+        // on any movement or touch.
+        let idleTimer = null;
+        function wake() {
+            screenEl.classList.remove('idle');
+            clearTimeout(idleTimer);
+            if (document.fullscreenElement) idleTimer = setTimeout(() => screenEl.classList.add('idle'), 3000);
+        }
+        ['mousemove', 'touchstart', 'click', 'keydown'].forEach(name => screenEl.addEventListener(name, wake, { passive: true }));
+        showMute();
+
+        // ---- Pop out ---------------------------------------------------------
+        // The picture in a small window of its own that stays on top of other
+        // tabs and programs (the browser's "picture in picture"). The button
+        // is shown only where the browser can do it from a page: Chrome, Edge,
+        // Brave and Opera one way, Safari another. Firefox offers its own
+        // pop-out control on the picture and gives pages no way to ask.
+        // The page stays open behind it and carries on keeping time, so the
+        // small window is at the same moment as everyone else.
+        const popBtn = document.getElementById('popout');
+        const standardPop = !!(document.pictureInPictureEnabled && video.requestPictureInPicture);
+        const safariPop = !standardPop && !!(video.webkitSupportsPresentationMode &&
+                                             video.webkitSupportsPresentationMode('picture-in-picture'));
+        if (standardPop || safariPop) {
+            const poppedOut = () => standardPop ? document.pictureInPictureElement === video
+                                                : video.webkitPresentationMode === 'picture-in-picture';
+            const showPop = () => { popBtn.textContent = poppedOut() ? 'Pop back in' : 'Pop out'; };
+            popBtn.hidden = false;
+            popBtn.onclick = async () => {
+                try {
+                    if (standardPop) {
+                        if (poppedOut()) await document.exitPictureInPicture();
+                        else await video.requestPictureInPicture();
+                    } else {
+                        video.webkitSetPresentationMode(poppedOut() ? 'inline' : 'picture-in-picture');
+                    }
+                } catch (e) { /* refused: nothing is playing yet, or the browser said no */ }
+                showPop();
+            };
+            ['enterpictureinpicture', 'leavepictureinpicture', 'webkitpresentationmodechanged']
+                .forEach(name => video.addEventListener(name, showPop));
+        }
+
+        // =================================================================
+        // ONE CLOCK FOR EVERY VIEWER
+        // =================================================================
+        // Each segment of the stream is stamped with the wall-clock time it
+        // was made. Instead of playing "wherever this tab happened to start",
+        // the player continuously steers itself to show the frame made
+        // exactly TARGET_DELAY seconds ago. Two viewers — or the same viewer
+        // after a reload — therefore land on the same frame.
+        //
+        // The delay can't be zero: the player needs a few seconds of video
+        // downloaded ahead of what it is showing, to ride out a slow moment
+        // on the viewer's connection or a file that wasn't ready on time
+        // (after Skip). Segments are listed as they go to air, so the video
+        // in hand is roughly TARGET_DELAY seconds. Lower = closer to live,
+        // but less cushion; raise it if viewers on a slow path see stalls.
+        const TARGET_DELAY = 4;      // seconds behind the server's clock
+        const HARD_LIMIT   = 2;      // further off than this: jump, don't drift
+        const MAX_NUDGE    = 0.04;   // otherwise steer by at most ±4% speed — small
+                                     // enough not to be heard, even on music
+        const START_FIXING = 0.3;    // leave errors smaller than this alone...
+        const STOP_FIXING  = 0.05;   // ...and once fixing, carry on down to this
+        const SAFE_EDGE    = 2;      // always keep this many seconds of video in hand
+
+        // ---- LIVE on/off ----------------------------------------------------
+        // On (the default): the page holds this viewer at the shared live
+        // point, catching up after a stall. Off: it never changes speed or
+        // jumps — if the connection stalls, playback simply carries on from
+        // where it stopped and stays that far behind. The choice is the
+        // viewer's and is remembered on their device.
+        let live = true;
+        try { live = localStorage.getItem('tvv_live') !== '0'; } catch (e) { /* storage blocked */ }
+        function showLive() { liveBtn.classList.toggle('on', live); }
+        liveBtn.onclick = () => {
+            live = !live;
+            try { localStorage.setItem('tvv_live', live ? '1' : '0'); } catch (e) {}
+            if (live) settleUntil = Date.now() + 5000;   // snap back to the live point
+            else video.playbackRate = 1;
+            showLive();
+        };
+        showLive();
+
+        // How far this device's clock is from the server's (ms).
+        let clockOffset = 0;
+        async function syncClock() {
+            try {
+                const sent = Date.now();
+                const { now } = await (await fetch('/_time', { cache: 'no-store' })).json();
+                const received = Date.now();
+                clockOffset = now - (sent + received) / 2;   // assume equal travel time each way
+            } catch (e) { /* no clock endpoint (e.g. behind a plain file server): trust our own */ }
+        }
+        syncClock();
+        setInterval(syncClock, 5 * 60 * 1000);
+
+        // Wall-clock time of the frame on screen right now, in ms — or null
+        // until the player knows. Set below per playback method.
+        let playingDate = () => null;
+
+        let correcting = false;      // true while a speed nudge is in progress
+        let settleUntil = 0;         // while Date.now() is before this, snap instead of nudging
+
+        // Right after playback starts (page load, or resuming from a pause)
+        // nobody is mid-scene yet, so a jump is invisible — snap straight to
+        // the right spot rather than spending a minute at altered speed.
+        video.addEventListener('playing', () => {
+            if (!settleUntil || video.currentTime < 1) settleUntil = Date.now() + 5000;
+        });
+        video.addEventListener('pause', () => { settleUntil = 0; });
+
+        function steer() {
+            const at = playingDate();
+            if (at === null || video.paused || video.readyState < 3) return;
+
+            const delay = (Date.now() + clockOffset - at) / 1000;
+            const error = delay - TARGET_DELAY;          // + = we are behind, - = ahead
+            document.getElementById('latency').textContent = delay.toFixed(1) + ' s behind live';
+
+            if (!live) {
+                // LIVE is off: report how far behind, and leave playback alone.
+                statusEl.textContent = error > 1.5 ? `${Math.round(error)} s behind — press LIVE to catch up` : 'On air';
+                if (video.playbackRate !== 1) video.playbackRate = 1;
+                return;
+            }
+            statusEl.textContent = 'On air';
+
+            // How much video is already downloaded ahead of the play position.
+            const ahead = video.buffered.length
+                ? video.buffered.end(video.buffered.length - 1) - video.currentTime : 0;
+
+            const settling = Date.now() < settleUntil;
+            // Ahead of the live point, once playing, means the broadcaster
+            // ran late: its next segment is stamped with the later time it
+            // really aired, so the clock jumps forward while the picture
+            // doesn't. Jumping back to "fix" that replays the last second
+            // or two, and then looks behind and jumps forward again — the
+            // picture loops on the spot for as long as the stream runs
+            // late. So ahead is only ever fixed by slowing down a little.
+            if (settling ? Math.abs(error) > START_FIXING : error > HARD_LIMIT) {
+                // Way off (just loaded, was paused, or someone tried to seek):
+                // jump straight to the right place — but never closer than
+                // SAFE_EDGE to the newest video that exists, or playback
+                // would land on an empty buffer and freeze.
+                let target = video.currentTime + error;
+                if (video.seekable.length) {
+                    const first = video.seekable.start(0), last = video.seekable.end(video.seekable.length - 1);
+                    target = Math.min(Math.max(target, first), last - SAFE_EDGE);
+                }
+                correcting = false;
+                video.playbackRate = 1;
+                if (Math.abs(target - video.currentTime) > 0.5) video.currentTime = target;
+                return;
+            }
+
+            // Slightly off: change speed a little until it isn't. Start
+            // correcting only once the error is worth fixing and keep going
+            // until it is nearly gone, rather than flicking the speed on and
+            // off around a single threshold.
+            if (Math.abs(error) > START_FIXING) correcting = true;
+            else if (Math.abs(error) < STOP_FIXING) correcting = false;
+
+            let rate = correcting ? 1 + Math.max(-MAX_NUDGE, Math.min(MAX_NUDGE, error * 0.25)) : 1;
+            // Never speed up into the end of the downloaded video: if the
+            // stream itself is running late, catching up is impossible and
+            // trying only causes freezes. Play normally and wait.
+            if (rate > 1 && ahead < SAFE_EDGE) rate = 1;
+            if (video.playbackRate !== rate) video.playbackRate = rate;
+        }
+        setInterval(steer, 500);
+
+        if (Hls.isSupported()) {
+            const hls = new Hls({
+                enableWorker: true,
+                lowLatencyMode: false,
+                // Where to start, relative to the newest segment. steer()
+                // takes over from there using the wall clock.
+                liveSyncDuration: TARGET_DELAY,
+                // With LIVE off the viewer may fall well behind; don't let
+                // the library drag them forward on its own.
+                liveMaxLatencyDuration: TARGET_DELAY + 20,
+                backBufferLength: 10,
+                maxBufferLength: 30,
+                maxMaxBufferLength: 60,
+                manifestLoadingTimeOut: 10000,
+                manifestLoadingMaxRetry: 10,
+                levelLoadingTimeOut: 10000,
+                levelLoadingMaxRetry: 10,
+            });
+
+            playingDate = () => hls.playingDate ? hls.playingDate.getTime() : null;
+
+            hls.loadSource(streamUrl);
+            hls.attachMedia(video);
+
+            hls.on(Hls.Events.MANIFEST_PARSED, function() {
+                clearError();
+                statusEl.textContent = 'On air';
+                video.play().catch(e => {
+                    console.log('Autoplay prevented - user interaction required');
+                });
+            });
+
+            hls.on(Hls.Events.ERROR, function(event, data) {
+                console.error('HLS Error:', data);
+                if (data.fatal) {
+                    switch(data.type) {
+                        case Hls.ErrorTypes.NETWORK_ERROR:
+                            showError('This channel is off air right now. Trying again…');
+                            setTimeout(() => hls.loadSource(streamUrl), 3000);
+                            break;
+                        case Hls.ErrorTypes.MEDIA_ERROR:
+                            showError('Playback problem. Recovering…');
+                            hls.recoverMediaError();
+                            break;
+                        default:
+                            showError('Playback stopped. Please reload the page.');
+                            break;
+                    }
+                }
+            });
+
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            // Safari / iOS play HLS themselves. getStartDate() is the stream
+            // timestamp of time zero, so position + that = wall-clock time.
+            video.src = streamUrl;
+            playingDate = () => {
+                const start = video.getStartDate ? video.getStartDate().getTime() : NaN;
+                return isNaN(start) ? null : start + video.currentTime * 1000;
+            };
+            video.addEventListener('loadedmetadata', function() {
+                clearError();
+                statusEl.textContent = 'On air';
+            });
+            video.addEventListener('error', function() {
+                showError('This channel is off air right now.');
+            });
+        } else {
+            showError('This browser cannot play the stream. Try Chrome, Firefox, Safari or Edge.');
+        }
+    </script>
+</body>
+</html>

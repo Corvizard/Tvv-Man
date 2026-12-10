@@ -1,0 +1,3625 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TVV-Man — Console</title>
+
+<!-- Google Fonts — loaded async to avoid render-blocking the page -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<!--
+  console.html — TVV Man Management Console Frontend
+  ====================================================
+
+  A single-file dashboard for managing TVV Man channels.
+  No build step, no npm, no framework. Vanilla HTML/CSS/JS.
+
+  Served by console.py (Flask) at http://localhost:9090
+  Communicates with the API via fetch() calls to /api/*
+
+  DESIGN:
+    Broadcast control room aesthetic — dark, functional, purposeful.
+    Amber/green status indicators, monospace for technical data,
+    clean grid layout that scales from 1 to many channels.
+-->
+
+<style>
+  /* ===================================================================
+     DESIGN TOKENS
+     =================================================================== */
+  :root {
+    /* Background layers — darkest to lightest */
+    --bg-base:     #0a0c10;
+    --bg-surface:  #12151c;
+    --bg-raised:   #1a1e28;
+    --bg-input:    #0e1118;
+
+    /* Borders */
+    --border:       #252a36;
+    --border-focus: #3d4455;
+
+    /* Text */
+    --text-primary:   #d4d8e3;
+    --text-secondary: #7a8194;
+    --text-muted:     #4a5168;
+
+    /* Status colors */
+    --green:       #22c55e;
+    --green-dim:   #166534;
+    --amber:       #eab308;
+    --amber-dim:   #854d0e;
+    --red:         #ef4444;
+    --red-dim:     #991b1b;
+    --blue:        #3b82f6;
+    --blue-dim:    #1e40af;
+
+    /* Accent — subtle teal for interactive elements */
+    --accent:      #2dd4bf;
+    --accent-dim:  #134e4a;
+
+    /* Fonts */
+    --font-body:  'IBM Plex Sans', -apple-system, sans-serif;
+    --font-mono:  'IBM Plex Mono', 'Consolas', monospace;
+
+    /* Sizing */
+    --radius:    6px;
+    --radius-lg: 10px;
+  }
+
+  /* ===================================================================
+     RESET & BASE
+     =================================================================== */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: var(--font-body);
+    background: var(--bg-base);
+    color: var(--text-primary);
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+
+  /* ===================================================================
+     LAYOUT
+     =================================================================== */
+  .app {
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 24px;
+  }
+
+  /* ===================================================================
+     HEADER
+     =================================================================== */
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 28px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .header-title {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+
+  .header h1 {
+    font-family: var(--font-mono);
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    color: var(--text-primary);
+  }
+
+  .header .version {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    letter-spacing: 0.3px;
+  }
+
+  /* ===================================================================
+     INFRASTRUCTURE PANEL
+     =================================================================== */
+  .infra-panel {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 18px 22px;
+    margin-bottom: 28px;
+  }
+
+  .infra-panel h2 {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    color: var(--text-muted);
+    margin-bottom: 14px;
+  }
+
+  .infra-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .infra-services {
+    display: flex;
+    gap: 24px;
+    flex-wrap: wrap;
+  }
+
+  .infra-service {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+  }
+
+  .infra-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  /* ===================================================================
+     STATUS INDICATORS
+     =================================================================== */
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .status-dot.running  { background: var(--green);  box-shadow: 0 0 6px var(--green); }
+  .status-dot.stopped  { background: var(--red);    box-shadow: 0 0 6px var(--red-dim); }
+  .status-dot.unknown  { background: var(--text-muted); }
+
+  /* Live preview — sits above the channel grid, outside the part of the
+     page the status poll re-renders, so the player isn't reset every 6s. */
+  /* Links on a channel card */
+  .channel-links { padding: 10px 16px 4px; display: grid; gap: 6px; }
+  .channel-link { display: flex; gap: 8px; align-items: center; font-size: 12px; min-width: 0; }
+  .channel-link .config-note { flex: 0 0 96px; }
+  .channel-link a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent, #7aa2ff); text-decoration: none; }
+  .channel-link a:hover { text-decoration: underline; }
+  .channel-link .btn { padding: 2px 8px; font-size: 11px; }
+
+  /* New-channel form */
+  .new-channel { display: none; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; padding: 18px; margin-bottom: 20px; }
+  .new-channel.open { display: block; }
+  .new-channel label { display: block; font-size: 12px; color: var(--text-muted); margin: 14px 0 6px; }
+  .new-channel input[type=text], .new-channel select {
+    width: 100%; max-width: 560px; padding: 8px 10px; font: inherit; font-size: 13px;
+    color: inherit; background: var(--bg-input); border: 1px solid var(--border); border-radius: 5px; }
+  .picker-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .folder-list, .show-list { max-height: 240px; overflow-y: auto; border: 1px solid var(--border); border-radius: 5px; margin-top: 8px; max-width: 760px; }
+  .folder-list div { padding: 6px 10px; font-size: 13px; cursor: pointer; }
+  .folder-list div:hover { background: rgba(127,127,127,0.15); }
+  .show-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); padding: 6px; }
+  .show-list label { display: flex; gap: 8px; align-items: center; margin: 0; padding: 4px 6px; font-size: 13px; color: inherit; cursor: pointer; }
+  .show-list .count { color: var(--text-muted); font-size: 11px; margin-left: auto; }
+  .se-section .count { color: var(--text-muted); font-size: 11px; margin-left: 6px; font-weight: normal; }
+
+  /* Schedule editor (shares the .new-channel panel look) */
+  .se-section { margin-top: 22px; }
+  .se-section h3 { font-size: 14px; margin-bottom: 4px; }
+  .se-help { font-size: 12px; color: var(--text-muted); margin-bottom: 10px; max-width: 900px; line-height: 1.5; }
+  .se-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .se-table th { text-align: left; font-weight: normal; font-size: 11px; color: var(--text-muted); padding: 4px 8px; }
+  .se-table td { padding: 4px 8px; border-top: 1px solid var(--border); vertical-align: middle; }
+  .se-table tr.off td { opacity: 0.45; }
+  .se-table tr.se-group td { border-top: 0; padding-top: 2px; padding-bottom: 2px; }
+  .se-branch { color: var(--text-muted); margin-left: 6px; }
+  .se-table tr.off td:first-child, .se-table tr.off td:nth-child(2) { opacity: 1; }
+  .se-scroll { max-height: 420px; overflow: auto; border: 1px solid var(--border); border-radius: 5px; }
+  .new-channel .se-table select, .new-channel .se-table input[type=number], .se-step select {
+    width: auto; max-width: none; padding: 4px 6px; font: inherit; font-size: 12px;
+    color: inherit; background: var(--bg-input); border: 1px solid var(--border); border-radius: 4px; }
+  .new-channel .se-table input[type=number] { width: 64px; }
+  .se-step { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 10px;
+    border: 1px solid var(--border); border-radius: 5px; margin-bottom: 6px; font-size: 13px; }
+  .se-step .num { color: var(--text-muted); width: 22px; }
+  .se-step .spacer { flex: 1; }
+  .se-chip { display: inline-flex; gap: 6px; align-items: center; padding: 2px 8px; border-radius: 10px;
+    background: var(--bg-raised); border: 1px solid var(--border); font-size: 12px; }
+  .se-chip button { border: 0; background: none; color: var(--text-muted); cursor: pointer; padding: 0; font-size: 13px; }
+  .se-any { color: var(--text-muted); font-style: italic; }
+  .se-step { flex-direction: column; align-items: stretch; gap: 6px; }
+  .se-step-main, .se-step-rule { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .se-step-rule { padding-left: 30px; }
+  .se-step-rule select, .se-step-rule input[type=number] {
+    padding: 3px 6px; font: inherit; font-size: 12px; color: inherit; background: var(--bg-input);
+    border: 1px solid var(--border); border-radius: 4px; }
+  .se-step-rule input[type=number] { width: 60px; }
+  .se-step input[type=text], .se-step textarea, .se-step-main input[type=number] {
+    width: auto; padding: 4px 6px; font: inherit; font-size: 12px; color: inherit; background: var(--bg-input);
+    border: 1px solid var(--border); border-radius: 4px; }
+  .se-step-main input[type=number] { width: 72px; }
+  .se-step textarea { flex: 1; min-width: 220px; resize: vertical; }
+  /* Signed in from a web browser with an account that is not an administrator. */
+  body.limited .admin-only, body.no-create .create-only,
+  body.no-fillers .fillers-only, body.no-watermark .watermark-only { display: none !important; }
+  .as-users td, .as-users th { padding: 4px 8px; font-size: 12px; text-align: left; vertical-align: top; }
+  .se-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
+  .se-tabs .btn.on { border-color: var(--accent, #4da3ff); color: var(--accent, #4da3ff); }
+  .se-timed { border: 1px solid var(--border); border-radius: 5px; padding: 10px; margin-bottom: 10px; font-size: 13px; }
+  .se-timed .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .se-timed input, .se-timed select { width: auto; max-width: none; padding: 4px 6px; font: inherit; font-size: 12px;
+    color: inherit; background: var(--bg-input); border: 1px solid var(--border); border-radius: 4px; }
+  .se-week { font-size: 11px; margin-top: 8px; }
+  .se-week .day { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; }
+  .se-week .day > span { width: 52px; color: var(--text-muted); }
+  .se-week .bar { position: relative; flex: 1; display: flex; height: 14px; border: 1px solid var(--border); border-radius: 3px; overflow: hidden; }
+  .se-week .bar i { flex: 1; }
+  .se-week .bar b { position: absolute; top: 0; bottom: 0; width: 3px; }
+  .se-week .bar s { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--border); opacity: .8; }
+  .se-week .hours { position: relative; flex: 1; height: 14px; color: var(--text-muted); }
+  .se-week .hours u { position: absolute; text-decoration: none; padding-left: 2px; border-left: 1px solid var(--border); }
+  .se-week .key { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; }
+  .se-week .key i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; border: 1px solid var(--border); }
+  .se-filler-edit { display: grid; grid-template-columns: minmax(260px, 560px) minmax(260px, 1fr); gap: 14px; padding-left: 30px; }
+  @media (max-width: 900px) { .se-filler-edit { grid-template-columns: 1fr; } }
+  .se-canvas { position: relative; container-type: size; width: 100%; overflow: hidden; border: 1px solid var(--border);
+    border-radius: 4px; user-select: none; touch-action: none; }
+  .se-canvas img, .se-canvas video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+  .se-box { position: absolute; white-space: pre; line-height: 1.25; cursor: move; }
+  .se-box.sel { outline: 1px dashed #4da3ff; outline-offset: 3px; }
+  .se-box-panel .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; }
+  .se-box-panel select, .se-box-panel input[type=number] { width: auto; max-width: 220px; padding: 4px 6px; font: inherit; font-size: 12px;
+    color: inherit; background: var(--bg-input); border: 1px solid var(--border); border-radius: 4px; }
+  .se-box-panel input[type=number] { width: 64px; }
+  .se-box-panel input[type=range] { width: 140px; }
+  .se-box-panel .btn { padding: 3px 8px; font-size: 11px; }
+  .se-box-panel .btn.on { border-color: var(--accent, #4da3ff); color: var(--accent, #4da3ff); }
+  .se-box-panel textarea { margin-bottom: 8px; }
+  .se-filler-preview img { max-width: 100%; width: 480px; border: 1px solid var(--border); border-radius: 4px; display: block; }
+  #se-body .picker-row select { width: auto; max-width: none; }
+  #se-body .picker-row input[type=datetime-local] { width: auto; padding: 4px 6px; font: inherit; font-size: 12px;
+    color: inherit; background: var(--bg-input); border: 1px solid var(--border); border-radius: 4px; color-scheme: dark; }
+  .se-timed input[type=time], .se-timed input[type=date] { color-scheme: dark; }
+  .se-sentence { padding-left: 30px; font-size: 12px; color: var(--text-secondary, #9aa3b8); line-height: 1.5; min-height: 1.2em; }
+  .dry-why { font-size: 12px; line-height: 1.6; padding: 4px 0 8px; }
+  .se-messages { font-size: 12px; margin-top: 12px; line-height: 1.6; }
+  .se-messages .err { color: var(--red); }
+  .se-messages .warn { color: var(--amber); }
+  .hi-divider { padding: 14px 8px 6px !important; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--text-muted); }
+  .hi-inactive td:not(:last-child) { opacity: 0.55; }
+  .tag-missing { color: var(--amber); font-size: 11px; margin-left: 6px; }
+
+  .preview-panel { display: none; margin-bottom: 20px; }
+  .preview-panel.open { display: block; }
+  .preview-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; flex-wrap: wrap; }
+  .preview-bar code { font-size: 12px; color: var(--text-muted); user-select: all; }
+  .preview-panel iframe { width: 100%; height: min(70vh, 760px); border: 1px solid var(--border); border-radius: 6px; background: #000; }
+  .status-dot.loading  { background: var(--amber);  animation: pulse 1s infinite; }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50%      { opacity: 0.4; }
+  }
+
+  .status-label {
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  .status-label.running  { color: var(--green); }
+  .status-label.stopped  { color: var(--red); }
+  .status-label.unknown  { color: var(--text-muted); }
+
+  /* ===================================================================
+     BUTTONS
+     =================================================================== */
+  .btn {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 6px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-raised);
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+  }
+
+  .btn:hover {
+    background: var(--border);
+    color: var(--text-primary);
+    border-color: var(--border-focus);
+  }
+
+  .btn:active { transform: scale(0.97); }
+
+  .btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  .btn.btn-green  { border-color: var(--green-dim); color: var(--green); }
+  .btn.btn-green:hover { background: var(--green-dim); }
+
+  .btn.btn-red    { border-color: var(--red-dim); color: var(--red); }
+  .btn.btn-red:hover { background: var(--red-dim); }
+
+  .btn.btn-amber  { border-color: var(--amber-dim); color: var(--amber); }
+  .btn.btn-amber:hover { background: var(--amber-dim); }
+
+  .btn.btn-blue   { border-color: var(--blue-dim); color: var(--blue); }
+  .btn.btn-blue:hover { background: var(--blue-dim); }
+
+  .btn.btn-accent { border-color: var(--accent-dim); color: var(--accent); }
+  .btn.btn-accent:hover { background: var(--accent-dim); }
+
+  /* ===================================================================
+     CHANNEL GRID
+     =================================================================== */
+  .channels-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+  }
+
+  .channels-header h2 {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    color: var(--text-muted);
+  }
+
+  .channel-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+    gap: 16px;
+  }
+
+  /* ===================================================================
+     CHANNEL CARD
+     =================================================================== */
+  .channel-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    transition: border-color 0.2s ease;
+  }
+
+  .channel-card:hover { border-color: var(--border-focus); }
+
+  .channel-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 16px 20px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .channel-identity {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .channel-name {
+    font-family: var(--font-mono);
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .channel-mode {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    padding: 2px 8px;
+    border-radius: 3px;
+    background: var(--bg-raised);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+  }
+
+  .channel-toggle {
+    font-size: 14px;
+    color: var(--text-muted);
+    transition: transform 0.2s ease;
+  }
+
+  .channel-card.expanded .channel-toggle { transform: rotate(180deg); }
+
+  /* ===================================================================
+     CHANNEL CARD — EXPANDED BODY
+     =================================================================== */
+  .channel-body {
+    display: none;
+    border-top: 1px solid var(--border);
+  }
+
+  .channel-card.expanded .channel-body { display: block; }
+
+  /* Action bar */
+  /* One row per group of buttons, and each row wraps, so nothing is ever
+     pushed off the edge of a narrow card. */
+  .channel-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .action-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .action-group .group-label {
+    flex: 0 0 62px;
+    font-size: 10px;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .action-divider { display: none; }
+
+  /* Tabs */
+  .channel-tabs {
+    display: flex;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .channel-tab {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 10px 18px;
+    color: var(--text-muted);
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    transition: all 0.15s ease;
+  }
+
+  .channel-tab:hover { color: var(--text-secondary); }
+
+  .channel-tab.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+  }
+
+  /* Tab content */
+  .tab-content {
+    display: none;
+    padding: 16px 20px;
+  }
+
+  .tab-content.active { display: block; }
+
+  /* Log viewer */
+  .log-viewer {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 16px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.6;
+    max-height: 400px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+    color: var(--text-secondary);
+  }
+
+  .log-controls {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 10px;
+    align-items: center;
+  }
+
+  .log-controls select {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 4px 8px;
+    background: var(--bg-input);
+    color: var(--text-secondary);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+
+  /* Config editor */
+  .config-editor {
+    width: 100%;
+    min-height: 300px;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 16px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--text-primary);
+    resize: vertical;
+    tab-size: 2;
+  }
+
+  .config-editor:focus {
+    outline: none;
+    border-color: var(--accent-dim);
+  }
+
+  .config-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 10px;
+  }
+
+  .config-note {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+  }
+
+  /* ===================================================================
+     TOAST NOTIFICATIONS
+     =================================================================== */
+  .toast-container {
+    position: fixed;
+    bottom: 24px;
+    right: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 1000;
+    pointer-events: none;
+  }
+
+  .toast {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    padding: 10px 18px;
+    border-radius: var(--radius);
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+    pointer-events: auto;
+    animation: slideIn 0.25s ease;
+    max-width: 400px;
+  }
+
+  .toast.success { border-color: var(--green-dim); color: var(--green); }
+  .toast.error   { border-color: var(--red-dim);   color: var(--red); }
+  .toast.info    { border-color: var(--blue-dim);  color: var(--blue); }
+
+  @keyframes slideIn {
+    from { transform: translateX(20px); opacity: 0; }
+    to   { transform: translateX(0);    opacity: 1; }
+  }
+
+  /* ===================================================================
+     EMPTY STATE
+     =================================================================== */
+  .empty-state {
+    text-align: center;
+    padding: 60px 20px;
+    color: var(--text-muted);
+  }
+
+  .empty-state h3 {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    margin-bottom: 8px;
+    color: var(--text-secondary);
+  }
+
+  .empty-state p {
+    font-size: 13px;
+    max-width: 440px;
+    margin: 0 auto;
+    line-height: 1.7;
+  }
+
+  .empty-state code {
+    font-family: var(--font-mono);
+    background: var(--bg-raised);
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-size: 12px;
+  }
+
+  /* ===================================================================
+     RESPONSIVE
+     =================================================================== */
+  @media (max-width: 500px) {
+    .app { padding: 14px; }
+    .channel-grid { grid-template-columns: 1fr; }
+    .header { flex-direction: column; gap: 12px; align-items: flex-start; }
+    .infra-row { flex-direction: column; align-items: flex-start; }
+  }
+</style>
+</head>
+
+<body>
+<div class="app">
+
+  <!-- ================================================================
+       HEADER
+       ================================================================ -->
+  <div class="header">
+    <div class="header-title">
+      <h1>TVV-Man</h1>
+      <span class="version">management console</span>
+    </div>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <span class="config-note" id="who"></span>
+      <a class="btn" href="https://github.com/Corvizard/Tvv-Man" target="_blank" rel="noopener"
+        title="TVV Man's source code on GitHub">GitHub</a>
+      <button class="btn" id="password-btn" style="display:none" onclick="togglePasswordPanel()">Change password</button>
+      <button class="btn" id="signout-btn" style="display:none" onclick="signOut()">Sign out</button>
+      <button class="btn" onclick="refreshAll()">Refresh</button>
+      <button class="btn admin-only" id="settings-btn" style="display:none" onclick="openAppSettings()"
+        title="Ports, who can reach the viewer pages, public address">Settings</button>
+      <button class="btn btn-red admin-only" id="quit-btn" style="display:none" onclick="quitApp()"
+        title="Stop every channel and close TVV Man">Quit</button>
+    </div>
+  </div>
+
+  <!-- A signed-in account changing its own password -->
+  <div class="new-channel" id="pw-panel">
+    <h2>Change your password</h2>
+    <label for="pw-current">Current password</label>
+    <input type="password" id="pw-current" autocomplete="current-password" style="max-width:320px;">
+    <label for="pw-new">New password (10 characters or more)</label>
+    <input type="password" id="pw-new" autocomplete="new-password" style="max-width:320px;">
+    <label for="pw-again">New password again</label>
+    <input type="password" id="pw-again" autocomplete="new-password" style="max-width:320px;">
+    <div class="config-bar" style="margin-top:14px; max-width:520px;">
+      <span class="config-note">Anywhere else this account is signed in will be signed out</span>
+      <div style="display:flex; gap:8px;">
+        <button class="btn" onclick="togglePasswordPanel()">Close</button>
+        <button class="btn btn-green" onclick="changePassword()">Change password</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================
+       INFRASTRUCTURE PANEL
+       ================================================================ -->
+  <div class="infra-panel admin-only">
+    <h2>Infrastructure</h2>
+    <div class="infra-row">
+      <div class="infra-services" id="infra-services">
+        <!-- Populated by JS -->
+        <span style="color: var(--text-muted); font-size: 12px;">Loading...</span>
+      </div>
+      <div class="infra-actions admin-only" id="tunnel-actions" style="display:none">
+        <button class="btn btn-green" onclick="tunnelAction('start')">Start tunnel</button>
+        <button class="btn btn-red"   onclick="tunnelAction('stop')">Stop tunnel</button>
+        <button class="btn" onclick="openTunnel()">Tunnel set-up</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================
+       CHANNEL GRID
+       ================================================================ -->
+  <!-- ================================================================
+       SCHEDULE EDITOR — form view of a channel's shows.yaml
+       ================================================================ -->
+  <div class="new-channel" id="schedule-editor">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+      <h2 id="se-title">Schedule</h2>
+      <div style="display:flex; gap:8px;">
+        <button class="btn" onclick="closeScheduleEditor()">Cancel</button>
+        <button class="btn btn-green" onclick="saveScheduleEditor()">Save schedule</button>
+      </div>
+    </div>
+    <div class="se-messages" id="se-messages"></div>
+    <div id="se-body"></div>
+  </div>
+
+  <!-- ================================================================
+       FIRST LAUNCH — where to keep channels
+       ================================================================ -->
+  <div class="new-channel" id="welcome">
+    <h2>Welcome to TVV Man</h2>
+    <div class="se-help" style="margin-top:8px;">
+      One question before you start: where should your channels be kept? Each channel is a small folder holding its
+      schedule, settings and play history (not your videos — those stay where they are). The suggestion below is fine
+      for most people; you can change it later in Settings.
+    </div>
+    <label for="wl-folder">Channels folder</label>
+    <div class="picker-row">
+      <input type="text" id="wl-folder" autocomplete="off">
+      <button class="btn" onclick="pickFolder(document.getElementById('wl-folder').value, 'wl-folder', 'wl-folders')">Browse</button>
+    </div>
+    <div class="folder-list" id="wl-folders" style="display:none"></div>
+    <div class="se-help" style="margin-top:8px;">To use a folder that doesn't exist yet, type its full path — it will be created.</div>
+    <div class="config-bar" style="margin-top:14px; max-width:760px;">
+      <span class="config-note"></span>
+      <button class="btn btn-green" onclick="saveWelcome()">Use this folder</button>
+    </div>
+  </div>
+
+  <!-- ================================================================
+       APPLICATION SETTINGS (native mode)
+       ================================================================ -->
+  <div class="new-channel" id="app-settings">
+    <h2>Settings</h2>
+    <div class="se-messages" id="as-messages"></div>
+
+    <label for="as-channels">Channels folder — where channel folders are kept. Existing channels are not moved: move their folders yourself, or they stay behind in the old place.</label>
+    <div class="picker-row">
+      <input type="text" id="as-channels" autocomplete="off">
+      <button class="btn" onclick="pickFolder(document.getElementById('as-channels').value, 'as-channels', 'as-folders')">Browse</button>
+    </div>
+    <div class="folder-list" id="as-folders" style="display:none"></div>
+
+    <label for="as-viewer-host">Who can open the viewer pages</label>
+    <select id="as-viewer-host">
+      <option value="127.0.0.1">This computer only (also right if a tunnel on this computer serves the public)</option>
+      <option value="0.0.0.0">Other devices too (phones, TVs and PCs that can reach this computer)</option>
+    </select>
+
+    <label for="as-viewer-port">Viewer port — the port for viewer pages and streams</label>
+    <input type="text" id="as-viewer-port" inputmode="numeric" style="max-width:140px;">
+
+    <label for="as-console-port">Console port — this app's own controls (always this computer only)</label>
+    <input type="text" id="as-console-port" inputmode="numeric" style="max-width:140px;">
+
+    <label for="as-public-url">Public address, if viewers reach you through a domain or tunnel (optional)</label>
+    <input type="text" id="as-public-url" placeholder="https://tv.example.com">
+
+    <div class="se-section" style="margin-top:22px; max-width:760px;">
+      <h3>Signing in from a web browser (optional)</h3>
+      <div class="se-help">This app's own window never asks for a login. Turn this on only if you want to manage channels
+        from a web browser, here or elsewhere: every browser then has to sign in with one of the accounts below.
+        To reach the console from outside, add a second public hostname to your tunnel pointing at
+        <code>http://localhost:<span id="as-console-port-note"></span></code>. Never share the console's port any other way.</div>
+      <label><input type="checkbox" id="as-web" style="width:auto;"> Allow signing in from a web browser</label>
+      <div id="as-accounts"></div>
+      <label for="as-roots">Media folders that accounts which are not administrators may choose from — one full path per line</label>
+      <textarea id="as-roots" rows="2" class="config-editor" style="min-height:0; height:auto;"></textarea>
+    </div>
+
+    <div class="se-section" style="margin-top:22px; max-width:760px;">
+      <h3>Uploads</h3>
+      <div class="se-help">Limits on files sent to a channel with an Upload button, for every channel. They apply as soon
+        as they are saved. A channel has one uploaded watermark, replaced each time, so it has a size limit only. Files
+        copied into a channel's folder by hand are not checked.</div>
+      <table class="se-table" style="max-width:520px;">
+        <tr><th>Kind of file</th><th>Largest, in MB</th></tr>
+        <tr><td>Watermark</td><td><input type="number" min="1" id="as-up-watermark" style="width:110px;"></td></tr>
+        <tr><td>Picture</td><td><input type="number" min="1" id="as-up-picture" style="width:110px;"></td></tr>
+        <tr><td>Video</td><td><input type="number" min="1" id="as-up-video" style="width:110px;"></td></tr>
+        <tr><td>Sound</td><td><input type="number" min="1" id="as-up-sound" style="width:110px;"></td></tr>
+        <tr><td>Font</td><td><input type="number" min="1" id="as-up-font" style="width:110px;"></td></tr>
+      </table>
+      <label for="as-up-files">Most uploaded files a channel's folder may hold (the watermark is not counted)</label>
+      <input type="text" id="as-up-files" inputmode="numeric" style="max-width:140px;">
+    </div>
+
+    <div class="config-bar" style="margin-top:18px; max-width:760px;">
+      <span class="config-note">Port and access changes take effect the next time TVV Man starts</span>
+      <div style="display:flex; gap:8px;">
+        <button class="btn" onclick="document.getElementById('app-settings').classList.remove('open')">Close</button>
+        <button class="btn btn-green" onclick="saveAppSettings()">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================
+       TUNNEL — optional Cloudflare tunnel for public viewing
+       ================================================================ -->
+  <div class="new-channel" id="tunnel-panel">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+      <h2>Tunnel <span class="count" id="tn-state"></span></h2>
+      <div style="display:flex; gap:8px;">
+        <button class="btn" onclick="document.getElementById('tunnel-panel').classList.remove('open')">Close</button>
+        <button class="btn btn-green" onclick="saveTunnel()">Save</button>
+      </div>
+    </div>
+    <div class="se-help" style="margin-top:8px;">
+      Optional. A Cloudflare Tunnel lets people on the internet watch your channels without opening any ports on your router:
+      a small program on this computer (cloudflared) connects out to Cloudflare, and viewers come in through it.
+    </div>
+    <div class="se-messages" id="tn-messages"></div>
+
+    <div class="se-section">
+      <h3>1. Install cloudflared <span class="count" id="tn-installed"></span></h3>
+      <div class="se-help">Install it from your system's packages or from Cloudflare's downloads page
+        (developers.cloudflare.com → Cloudflare One → Connections → Downloads), or place the program file named
+        <code>cloudflared</code> in the TVV Man folder.</div>
+    </div>
+
+    <div class="se-section">
+      <h3>2. Create a tunnel at Cloudflare</h3>
+      <div class="se-help">In the Cloudflare dashboard: Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared.
+        Copy the token it shows. Then give the tunnel a <em>public hostname</em> whose service is
+        <code id="tn-service"></code> — that is the viewer port. Never point it at the console's port.</div>
+    </div>
+
+    <div class="se-section">
+      <h3>3. Paste the token here <span class="count" id="tn-token-state"></span></h3>
+      <input type="password" id="tn-token" placeholder="leave empty to keep the saved token" autocomplete="off">
+      <div class="se-help" style="margin-top:6px;">The token is a secret: anyone who has it can run your tunnel. It is kept in the
+        <code>.env</code> file in the TVV Man folder — don't share that file.</div>
+    </div>
+
+    <div class="se-section">
+      <h3>4. Options</h3>
+      <label style="display:flex; gap:8px; align-items:center; margin:0; color:inherit; font-size:13px; cursor:pointer;">
+        <input type="checkbox" id="tn-autostart"> Start the tunnel whenever TVV Man starts
+      </label>
+      <div class="se-help" style="margin-top:8px;" id="tn-public-note"></div>
+    </div>
+
+    <div class="se-section">
+      <h3>Tunnel log</h3>
+      <div class="log-viewer" id="tn-log" style="max-height:220px;"></div>
+    </div>
+  </div>
+
+  <!-- ================================================================
+       CHANNEL SETTINGS — the everyday settings from a channel's .env
+       ================================================================ -->
+  <div class="new-channel" id="channel-settings">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+      <h2 id="cs-title">Channel settings</h2>
+      <div style="display:flex; gap:8px;">
+        <button class="btn" onclick="closeChannelSettings()">Close</button>
+        <button class="btn btn-green" onclick="saveChannelSettings(false)">Save</button>
+        <button class="btn btn-amber" id="cs-save-restart" onclick="saveChannelSettings(true)">Save and restart channel</button>
+      </div>
+    </div>
+    <div class="se-messages" id="cs-messages"></div>
+
+    <label class="admin-only" style="display:flex; gap:8px; align-items:center; color:inherit; font-size:13px; cursor:pointer;">
+      <input type="checkbox" id="cs-autostart"> Start this channel whenever TVV Man starts
+    </label>
+
+    <label style="display:flex; gap:8px; align-items:center; color:inherit; font-size:13px; cursor:pointer;">
+      <input type="checkbox" id="cs-read-all-lengths"> Read every file's length ahead of time
+    </label>
+    <div class="config-note" style="padding-left:24px;">Off: only a timed schedule's own shows and types are read, while the channel
+      runs. On: the whole media folder is measured, which competes with the broadcast for the disk. Applies when the channel restarts.</div>
+
+    <label for="cs-gap">Gap between files — seconds of black and silence before every show and intermission (0 = none)</label>
+    <div class="picker-row">
+      <input type="range" id="cs-gap-slider" min="0" max="10" step="0.5" style="max-width:300px;"
+        oninput="document.getElementById('cs-gap').value = this.value">
+      <input type="text" id="cs-gap" inputmode="decimal" style="max-width:80px;"
+        oninput="document.getElementById('cs-gap-slider').value = this.value"> <span class="config-note">seconds</span>
+    </div>
+
+    <label for="cs-media">Media folder — the folder that contains one folder per show</label>
+    <input type="text" id="cs-media" autocomplete="off">
+
+    <label for="cs-resolution">Picture size — every file is fitted to this</label>
+    <select id="cs-resolution">
+      <option value="1280x720">1280x720 (720p) — recommended</option>
+      <option value="1920x1080">1920x1080 (1080p) — heavier on the CPU</option>
+      <option value="854x480">854x480 (480p) — lightest</option>
+      <option value="">Keep each file's own size</option>
+    </select>
+
+    <label for="cs-encoder">Video encoder</label>
+    <select id="cs-encoder">
+      <option value="libx264">CPU (works everywhere)</option>
+      <option value="h264_qsv">Intel Quick Sync</option>
+      <option value="h264_vaapi">Linux GPU (VAAPI)</option>
+    </select>
+
+    <label for="cs-crf">Picture quality — lower is better and uses more data (CPU encoder; 23 is a good default)</label>
+    <div class="picker-row">
+      <input type="range" id="cs-crf-slider" min="15" max="35" step="1" style="max-width:300px;"
+        oninput="document.getElementById('cs-crf').value = this.value">
+      <input type="text" id="cs-crf" inputmode="numeric" style="max-width:80px;"
+        oninput="document.getElementById('cs-crf-slider').value = this.value">
+    </div>
+
+    <label for="cs-ceiling">Data limit per viewer — a ceiling on the video bitrate; matters when viewers watch over your internet connection</label>
+    <select id="cs-ceiling">
+      <option value="">No limit (best quality; busy scenes use more data)</option>
+      <option value="2000k">2 Mbps</option>
+      <option value="3000k">3 Mbps</option>
+      <option value="4000k">4 Mbps — a good ceiling for 720p</option>
+      <option value="6000k">6 Mbps — a good ceiling for 1080p</option>
+      <option value="8000k">8 Mbps</option>
+    </select>
+
+    <label for="cs-watermark" class="watermark-only">Watermark — a logo in the corner of the picture; <span id="cs-folder-note"></span></label>
+    <div class="watermark-only" style="display:flex; gap:8px; align-items:center;">
+      <select id="cs-watermark" onchange="showWatermarkOptions()"></select>
+      <button class="btn" title="Becomes this channel's watermark, in place of the last one uploaded"
+              onclick="uploadInto(csChannel, 'image/png,image/webp,image/jpeg,image/gif,image/bmp', 'cs-watermark', showWatermarkOptions, 'watermark')">Upload…</button>
+    </div>
+    <div id="cs-watermark-options" class="watermark-only">
+      <label for="cs-wm-position">Corner</label>
+      <select id="cs-wm-position">
+        <option value="top-right">Top right</option>
+        <option value="top-left">Top left</option>
+        <option value="bottom-right">Bottom right</option>
+        <option value="bottom-left">Bottom left</option>
+      </select>
+      <label for="cs-wm-size">Size — width as a percentage of the picture</label>
+      <div class="picker-row">
+        <input type="range" id="cs-wm-size-slider" min="4" max="40" step="1" style="max-width:300px;"
+          oninput="document.getElementById('cs-wm-size').value = this.value">
+        <input type="text" id="cs-wm-size" inputmode="decimal" style="max-width:80px;"
+          oninput="document.getElementById('cs-wm-size-slider').value = this.value"> <span class="config-note">%</span>
+      </div>
+      <label for="cs-wm-opacity">Solidity — 1 is fully solid, lower lets the picture show through</label>
+      <div class="picker-row">
+        <input type="range" id="cs-wm-opacity-slider" min="0.1" max="1" step="0.05" style="max-width:300px;"
+          oninput="document.getElementById('cs-wm-opacity').value = this.value">
+        <input type="text" id="cs-wm-opacity" inputmode="decimal" style="max-width:80px;"
+          oninput="document.getElementById('cs-wm-opacity-slider').value = this.value">
+      </div>
+      <label>When it is on screen — 0 and 0 keeps it up for the whole file</label>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <span class="config-note">appears</span>
+        <input type="text" id="cs-wm-start" inputmode="decimal" style="max-width:70px;">
+        <span class="config-note">seconds in, leaves</span>
+        <input type="text" id="cs-wm-end" inputmode="decimal" style="max-width:70px;">
+        <span class="config-note">seconds before the end, fading over</span>
+        <input type="text" id="cs-wm-fade" inputmode="decimal" style="max-width:60px;">
+        <span class="config-note">seconds (0 = no fade)</span>
+      </div>
+      <label for="cs-wm-on">Shown on</label>
+      <div>
+        <select id="cs-wm-on">
+          <option value="shows">shows only</option>
+          <option value="all">shows and intermissions</option>
+        </select> <span class="config-note">fillers never carry it</span>
+      </div>
+    </div>
+
+    <label for="cs-preset">Encoding effort — slower gives better quality for the same data, and uses more CPU</label>
+    <select id="cs-preset">
+      <option value="ultrafast">ultrafast — least CPU</option>
+      <option value="superfast">superfast</option>
+      <option value="veryfast">veryfast — recommended</option>
+      <option value="faster">faster</option>
+      <option value="fast">fast</option>
+      <option value="medium">medium</option>
+      <option value="slow">slow — most CPU</option>
+    </select>
+
+    <div class="se-help" style="margin-top:16px;">These are saved into the channel's settings file; everything else in that file is left as it is.
+      Rarely needed settings can still be edited as text in the channel's Settings tab. Changes apply when the channel next starts.</div>
+  </div>
+
+  <!-- ================================================================
+       VIEWER PAGE — what a channel's public page says and looks like
+       ================================================================ -->
+  <div class="new-channel" id="page-panel">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+      <h2 id="pg-title">Viewer page</h2>
+      <div style="display:flex; gap:8px;">
+        <a class="btn" id="pg-open" target="_blank" rel="noopener">Open page</a>
+        <button class="btn" onclick="closePage()">Close</button>
+        <button class="btn btn-green" onclick="savePage()">Save</button>
+      </div>
+    </div>
+
+    <label for="pg-name">Title — shown at the top of the page and on the browser tab</label>
+    <input type="text" id="pg-name">
+
+    <label for="pg-tagline">Tagline — one line under the title (optional)</label>
+    <input type="text" id="pg-tagline">
+
+    <label for="pg-description">Description — shown under the player (optional)</label>
+    <textarea class="config-editor" id="pg-description" style="min-height:90px; max-width:760px;"></textarea>
+
+    <label for="pg-banner">Banner picture — <span id="pg-folder-note"></span></label>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <select id="pg-banner"></select>
+      <button class="btn" onclick="uploadInto(pg.channel, 'image/*', 'pg-banner')">Upload…</button>
+    </div>
+
+    <label for="pg-accent">Accent colour — title, buttons and volume slider</label>
+    <div class="picker-row">
+      <input type="color" id="pg-accent-pick" oninput="document.getElementById('pg-accent').value = this.value">
+      <input type="text" id="pg-accent" placeholder="default" style="max-width:140px;"
+        oninput="if (/^#[0-9a-fA-F]{6}$/.test(this.value)) document.getElementById('pg-accent-pick').value = this.value">
+    </div>
+
+    <label>Buttons — links shown under the description (optional)</label>
+    <div id="pg-links"></div>
+    <button class="btn btn-accent" onclick="pg.links.push({label:'', url:''}); renderPageLinks()">Add button</button>
+
+    <div class="se-section">
+      <h3>Custom layout</h3>
+      <div class="se-help" id="pg-layout-help"></div>
+      <div id="pg-layout" class="admin-only"></div>
+    </div>
+  </div>
+
+  <!-- ================================================================
+       PLAY HISTORY — what a channel has already played
+       ================================================================ -->
+  <div class="new-channel" id="history-panel">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+      <h2 id="hi-title">Play history</h2>
+      <button class="btn" onclick="closeHistory()">Close</button>
+    </div>
+    <div class="se-help" style="margin-top:8px;">
+      What this channel has already played. A show played <em>in order</em> continues with its first episode that isn't ticked;
+      a <em>shuffled</em> show picks among the ones that aren't ticked. Changes apply the next time the channel picks from that show.
+    </div>
+    <div id="hi-body"></div>
+  </div>
+
+  <div class="preview-panel" id="preview-panel">
+    <div class="preview-bar">
+      <h2 id="preview-title">Preview</h2>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <span class="config-note">Stream URL (OBS Media Source / VLC):</span>
+        <code id="preview-stream-url"></code>
+        <a class="btn" id="preview-open" target="_blank" rel="noopener">Open viewer page</a>
+        <button class="btn" onclick="closePreview()">Close</button>
+      </div>
+    </div>
+    <iframe id="preview-frame" allow="autoplay; fullscreen"></iframe>
+  </div>
+
+  <div class="channels-header" style="display:flex; justify-content:space-between; align-items:center;">
+    <h2>Channels</h2>
+    <button class="btn btn-green create-only" id="new-channel-btn" style="display:none" onclick="toggleNewChannel()">New channel</button>
+  </div>
+
+  <!-- ================================================================
+       NEW CHANNEL FORM (native mode)
+       ================================================================ -->
+  <div class="new-channel" id="new-channel">
+    <h2>New channel</h2>
+
+    <label for="nc-name">Channel name — lowercase letters, numbers, - or _</label>
+    <input type="text" id="nc-name" placeholder="my_channel" autocomplete="off">
+
+    <label for="nc-media">Media folder — the folder that contains one folder per show</label>
+    <div class="picker-row">
+      <input type="text" id="nc-media" placeholder="/path/to/Media" autocomplete="off">
+      <button class="btn" onclick="browseTo(document.getElementById('nc-media').value)">Browse</button>
+      <button class="btn btn-accent" onclick="scanMedia()">Find shows</button>
+    </div>
+    <div class="folder-list" id="nc-folders" style="display:none"></div>
+
+    <div id="nc-shows-block" style="display:none">
+      <label>Shows on this channel <span id="nc-media-summary"></span></label>
+      <div class="picker-row">
+        <button class="btn" onclick="checkAllShows(true)">Select all</button>
+        <button class="btn" onclick="checkAllShows(false)">Select none</button>
+      </div>
+      <div class="show-list" id="nc-shows"></div>
+    </div>
+
+    <label for="nc-resolution">Picture size — every file is fitted to this</label>
+    <select id="nc-resolution">
+      <option value="1280x720">1280x720 (720p) — recommended</option>
+      <option value="1920x1080">1920x1080 (1080p) — heavier on the CPU</option>
+      <option value="854x480">854x480 (480p) — lightest</option>
+      <option value="">Keep each file's own size</option>
+    </select>
+
+    <label for="nc-encoder">Video encoder</label>
+    <select id="nc-encoder">
+      <option value="libx264">CPU (works everywhere)</option>
+      <option value="h264_qsv">Intel Quick Sync</option>
+      <option value="h264_vaapi">Linux GPU (VAAPI)</option>
+    </select>
+
+    <div class="config-bar" style="margin-top:18px; max-width:760px;">
+      <span class="config-note">Creates a folder with a settings file and a starter schedule you can edit afterwards</span>
+      <div style="display:flex; gap:8px;">
+        <button class="btn" onclick="toggleNewChannel()">Cancel</button>
+        <button class="btn btn-green" onclick="createChannel()">Create channel</button>
+      </div>
+    </div>
+  </div>
+  <div class="channel-grid" id="channel-grid">
+    <!-- Populated by JS -->
+  </div>
+
+</div>
+
+<!-- Toast container -->
+<div class="toast-container" id="toast-container"></div>
+
+<script>
+// =========================================================================
+// STATE
+// =========================================================================
+// We keep a lightweight local copy of channel data for rendering.
+// This is refreshed every N seconds from the API. No WebSockets,
+// no long polling — simple interval-based refresh. Adequate for a
+// management console where you're actively watching.
+
+let channels = [];
+
+// What the console tells the page about itself (/api/info): the viewer
+// port, addresses for links, encoders, first run. Loaded once.
+let runtime = { viewer_port: null };
+const viewerUrl = (name) => `http://${location.hostname}:${runtime.viewer_port}/${name}/`;
+let refreshInterval = null;
+const POLL_INTERVAL_MS = 6000; // 6 seconds — fast enough to see changes
+
+// =========================================================================
+// API HELPERS
+// =========================================================================
+// Every API call goes through these. They handle JSON parsing, errors,
+// and toast notifications so individual action handlers stay clean.
+
+async function api(endpoint, method = 'GET', body = null) {
+  try {
+    const opts = {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+    };
+    if (body) opts.body = JSON.stringify(body);
+
+    const resp = await fetch(endpoint, opts);
+
+    if (resp.status === 401) { location.href = '/login'; return {}; }   // signed out, or never signed in
+    if (!resp.ok && resp.status === 404) {
+      throw new Error('Not found');
+    }
+
+    return await resp.json();
+  } catch (err) {
+    console.error(`API ${method} ${endpoint}:`, err);
+    throw err;
+  }
+}
+
+// Fire a POST and show a toast with the result.
+async function apiAction(endpoint, successMsg) {
+  try {
+    const result = await api(endpoint, 'POST');
+    if (result.ok) {
+      toast(successMsg, 'success');
+    } else {
+      toast(result.stderr || result.error || 'Action failed', 'error');
+    }
+    // Refresh after any action to show updated status
+    setTimeout(refreshAll, 1500);
+    return result;
+  } catch (err) {
+    toast(`Error: ${err.message}`, 'error');
+  }
+}
+
+
+// =========================================================================
+// TOAST NOTIFICATIONS
+// =========================================================================
+
+function toast(message, type = 'info') {
+  const container = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 4000);
+}
+
+
+// =========================================================================
+// INFRASTRUCTURE
+// =========================================================================
+
+async function loadInfraStatus() {
+  if (!me.admin) return;          // the panel is not shown, and the server would refuse anyway
+  try {
+    const data = await api('/api/infra/status');
+    renderInfra(data);
+  } catch {
+    document.getElementById('infra-services').innerHTML =
+      '<span style="color: var(--red); font-size: 12px;">Failed to load</span>';
+  }
+}
+
+function renderInfra(data) {
+  const el = document.getElementById('infra-services');
+  el.innerHTML = '';
+
+  for (const [name, info] of Object.entries(data)) {
+    const displayName = name.replace(/_/g, '-');
+    const isRunning = info.status === 'running' || info.status === 'connected';
+    const idle = ['not_found', 'not_installed', 'no_token'].includes(info.status);
+    const statusClass = isRunning ? 'running' : (info.status === 'starting' ? 'loading' : (idle ? 'unknown' : 'stopped'));
+
+    el.innerHTML += `
+      <div class="infra-service">
+        <span class="status-dot ${statusClass}"></span>
+        <span>${displayName}</span>
+        <span class="status-label ${statusClass}">${info.status.replace(/_/g, ' ')}</span>
+      </div>
+    `;
+  }
+}
+
+// =========================================================================
+// CHANNELS
+// =========================================================================
+
+async function loadChannels() {
+  try {
+    channels = await api('/api/channels');
+    renderChannels();
+  } catch {
+    document.getElementById('channel-grid').innerHTML = `
+      <div class="empty-state">
+        <h3>Could not load channels</h3>
+        <p>Check that console.py is running and the channels directory exists.</p>
+      </div>
+    `;
+  }
+}
+
+// What the cards were last drawn from. The status poll runs every few
+// seconds, and redrawing the cards replaces every text box and log view
+// with a fresh copy — which loses the scroll position and makes long files
+// impossible to read. So: if nothing about the channels has changed since
+// the last draw, leave the page alone.
+let lastDrawn = null;
+
+// A channel with a timed schedule reads its file lengths ahead of time. Until
+// it has them all, a timed change can pause while one is measured on the spot
+// (engine/durations.py). The line only appears while some are missing.
+function lengthLine(ch) {
+  const lengths = ch.lengths;
+  if (!lengths || lengths.known >= lengths.total) return '';
+  const count = `${lengths.known.toLocaleString()} of ${lengths.total.toLocaleString()}`;
+  const running = (ch.broadcaster_status?.status || '') === 'running';
+  const words = running
+    ? `Reading file lengths: ${count}`
+    : `File lengths read: ${count} — the rest are read while the channel runs`;
+  const cost = lengths.timed
+    ? 'a timed change can pause until this finishes.'
+    : "the dry run's clock times are incomplete until then.";
+  return `<div class="config-note" style="padding: 0 14px 10px;">${words}; ${cost}</div>`;
+}
+
+function renderChannels() {
+  const grid = document.getElementById('channel-grid');
+
+  const drawing = JSON.stringify([channels, runtime]);
+  if (drawing === lastDrawn && grid.querySelector('.channel-card')) return;
+  lastDrawn = drawing;
+
+  if (channels.length === 0) {
+    grid.innerHTML = `
+      <div class="empty-state">
+        <h3>No channels found</h3>
+        <p>
+          Press <strong>New channel</strong> above to create your first one.
+        </p>
+      </div>
+    `;
+    return;
+  }
+
+  // Preserve which cards are expanded
+  const expandedSet = new Set(
+    grid.querySelectorAll('.channel-card.expanded')
+      ? [...grid.querySelectorAll('.channel-card.expanded')].map(c => c.dataset.channel)
+      : []
+  );
+
+  // Preserve active tabs
+  const activeTabs = {};
+  grid.querySelectorAll('.channel-card').forEach(card => {
+    const activeTab = card.querySelector('.channel-tab.active');
+    if (activeTab) activeTabs[card.dataset.channel] = activeTab.dataset.tab;
+  });
+
+  // Preserve editor content — if a textarea has been touched (focused or
+  // modified), stash its value so we can restore it after re-render.
+  // This prevents the 6-second poll from nuking mid-edit work.
+  // When a redraw IS needed (a channel started or stopped), carry over each
+  // text box's scroll position and cursor along with its contents.
+  const editorContent = {};
+  grid.querySelectorAll('.config-editor').forEach(ta => {
+    // Only preserve if the textarea has actual content (not placeholder text)
+    if (ta.value && ta.value.trim()) {
+      editorContent[ta.id] = { value: ta.value, scrollTop: ta.scrollTop, scrollLeft: ta.scrollLeft,
+                               start: ta.selectionStart, end: ta.selectionEnd,
+                               focused: document.activeElement === ta };
+    }
+  });
+
+  // Preserve log viewer content too — same problem, different element
+  const logContent = {};
+  grid.querySelectorAll('.log-viewer').forEach(el => {
+    if (el.textContent && !el.textContent.startsWith('Click')) {
+      logContent[el.id] = { text: el.textContent, scrollTop: el.scrollTop };
+    }
+  });
+
+  grid.innerHTML = channels.map(ch => {
+    const bStatus = ch.broadcaster_status?.status || 'not_found';
+
+    const bClass = bStatus === 'running' ? 'running' : (bStatus === 'not_found' ? 'unknown' : 'stopped');
+
+    // Any HLS channel that is running can be previewed here.
+    const canPreview = ch.output_mode === 'hls';
+
+    const isExpanded = expandedSet.has(ch.name);
+    const activeTab = activeTabs[ch.name] || 'logs';
+
+    const isRunning = bStatus === 'running';
+
+    return `
+      <div class="channel-card ${isExpanded ? 'expanded' : ''}" data-channel="${ch.name}">
+        <div class="channel-card-header" onclick="toggleCard('${ch.name}')">
+          <div class="channel-identity">
+            <span class="status-dot ${bClass}"></span>
+            <span class="channel-name">${ch.name}</span>
+            <span class="channel-mode">${ch.output_mode}</span>
+          </div>
+          <span class="channel-toggle">&#9660;</span>
+        </div>
+
+        <div class="channel-body">
+          <!-- Status summary -->
+          <div class="channel-actions">
+            <div class="action-group">
+              <span class="infra-service" style="font-size:11px;">
+                <span class="status-dot ${bClass}"></span>
+                broadcaster: <span class="status-label ${bClass}">${bStatus}</span>
+              </span>
+            </div>
+
+            <div class="action-divider"></div>
+
+            <!-- Lifecycle -->
+            <div class="action-group">
+              <span class="group-label">Channel</span>
+              <button class="btn btn-green" onclick="channelAction('${ch.name}','start')"
+                ${isRunning ? 'disabled' : ''}>Start</button>
+              <button class="btn btn-red" onclick="channelAction('${ch.name}','stop')"
+                ${!isRunning ? 'disabled' : ''}>Stop</button>
+              <button class="btn btn-amber" onclick="channelAction('${ch.name}','restart')">Restart</button>
+              ${canPreview ? `<button class="btn btn-accent" onclick="openPreview('${ch.name}')"
+                title="Watch this channel here" ${!isRunning ? 'disabled' : ''}>Preview</button>` : ''}
+            </div>
+
+            <!-- On-air controls -->
+            <div class="action-group">
+              <span class="group-label">On air</span>
+              <button class="btn btn-accent" onclick="sendSignal('${ch.name}','skip')"
+                title="Skip to next schedule item" ${!isRunning ? 'disabled' : ''}>Skip</button>
+              <button class="btn btn-accent" onclick="sendSignal('${ch.name}','rescan')"
+                title="Rescan media library" ${!isRunning ? 'disabled' : ''}>Rescan</button>
+              <button class="btn btn-accent" onclick="sendSignal('${ch.name}','pause')"
+                title="Pause at current position" ${!isRunning ? 'disabled' : ''}>Pause</button>
+              <button class="btn btn-accent" onclick="sendSignal('${ch.name}','resume')"
+                title="Resume from paused position" ${!isRunning ? 'disabled' : ''}>Resume</button>
+              <button class="btn btn-accent" onclick="sendSignal('${ch.name}','restart-file')"
+                title="Restart current file from beginning" ${!isRunning ? 'disabled' : ''}>Restart File</button>
+            </div>
+
+            <!-- Setting the channel up -->
+            <div class="action-group">
+              <span class="group-label">Set up</span>
+              <button class="btn" onclick="openChannelSettings('${ch.name}')"
+                title="Media folder, gap between files, picture size, encoder and quality">Settings</button>
+              <button class="btn" onclick="openScheduleEditor('${ch.name}')"
+                title="Shows, intermissions and the running order">Schedule</button>
+              ${canPreview ? `<button class="btn" onclick="openPage('${ch.name}')"
+                title="Title, description, banner and buttons on this channel's viewer page">Page</button>` : ''}
+              <button class="btn" onclick="openHistory('${ch.name}')"
+                title="See and change which episodes this channel has already played">History</button>
+            </div>
+          </div>
+
+          ${lengthLine(ch)}
+
+          ${canPreview ? `
+          <!-- Links to this channel -->
+          <div class="channel-links">
+            ${channelLinks(ch.name).map(l => `
+              <div class="channel-link">
+                <span class="config-note">${l.label}</span>
+                <a href="${l.url}" target="_blank" rel="noopener">${l.url}</a>
+                <button class="btn" onclick="copyLink('${l.url}')">Copy</button>
+              </div>`).join('')}
+          </div>` : ''}
+
+          <!-- Tabs -->
+          <div class="channel-tabs">
+            <div class="channel-tab ${activeTab === 'logs' ? 'active' : ''}"
+                 data-tab="logs" onclick="switchTab('${ch.name}', 'logs')">Logs</div>
+            <div class="channel-tab ${activeTab === 'schedule' ? 'active' : ''}"
+                 data-tab="schedule" onclick="switchTab('${ch.name}', 'schedule')">Schedule</div>
+            <div class="channel-tab ${activeTab === 'env' ? 'active' : ''} admin-only"
+                 data-tab="env" onclick="switchTab('${ch.name}', 'env')">Settings</div>
+          </div>
+
+          <!-- Tab: Logs -->
+          <div class="tab-content ${activeTab === 'logs' ? 'active' : ''}" data-tab-content="logs">
+            <div class="log-controls">
+              <select id="log-service-${ch.name}" onchange="loadLogs('${ch.name}')">
+                <option value="broadcaster">broadcaster</option>
+              </select>
+              <button class="btn" onclick="loadLogs('${ch.name}')">Refresh Logs</button>
+            </div>
+            <div class="log-viewer" id="logs-${ch.name}">Click "Refresh Logs" to load...</div>
+          </div>
+
+          <!-- Tab: Schedule (shows.yaml) -->
+          <div class="tab-content ${activeTab === 'schedule' ? 'active' : ''}" data-tab-content="schedule">
+            <textarea class="config-editor" id="schedule-${ch.name}"
+              placeholder="Loading shows.yaml..."></textarea>
+            <div class="config-bar">
+              <span class="config-note">Changes are picked up automatically — no restart needed</span>
+              <div style="display:flex; gap:8px;">
+                <button class="btn btn-accent" onclick="openScheduleEditor('${ch.name}')"
+                  title="Edit shows, intermissions and the running order with a form">Edit as form</button>
+                <button class="btn" onclick="loadConfig('${ch.name}','schedule')">Reload</button>
+                <button class="btn btn-green admin-only" onclick="saveConfig('${ch.name}','schedule')">Save</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab: Settings (.env) -->
+          <div class="tab-content ${activeTab === 'env' ? 'active' : ''}" data-tab-content="env">
+            <textarea class="config-editor" id="env-${ch.name}"
+              placeholder="Loading .env..."></textarea>
+            <div class="config-bar">
+              <span class="config-note">Restart the channel after changing settings</span>
+              <div style="display:flex; gap:8px;">
+                <button class="btn" onclick="loadConfig('${ch.name}','env')">Reload</button>
+                <button class="btn btn-green admin-only" onclick="saveConfig('${ch.name}','env')">Save</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  // Restore editor content that was stashed before the re-render.
+  // This is the fix for the "poll nukes my edits" problem.
+  for (const [id, kept] of Object.entries(editorContent)) {
+    const ta = document.getElementById(id);
+    if (!ta) continue;
+    ta.value = kept.value;
+    ta.scrollTop = kept.scrollTop;
+    ta.scrollLeft = kept.scrollLeft;
+    if (kept.focused) { ta.focus(); ta.setSelectionRange(kept.start, kept.end); }
+  }
+
+  // Restore log viewer content and scroll position
+  for (const [id, data] of Object.entries(logContent)) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.textContent = data.text;
+      el.scrollTop = data.scrollTop;
+    }
+  }
+}
+
+
+// =========================================================================
+// CARD INTERACTIONS
+// =========================================================================
+
+function toggleCard(channelName) {
+  const card = document.querySelector(`.channel-card[data-channel="${channelName}"]`);
+  if (!card) return;
+
+  const wasExpanded = card.classList.contains('expanded');
+  card.classList.toggle('expanded');
+
+  // Load tab data when first expanding
+  if (!wasExpanded) {
+    const activeTab = card.querySelector('.channel-tab.active');
+    const tabName = activeTab?.dataset.tab || 'logs';
+    loadTabData(channelName, tabName);
+  }
+}
+
+function switchTab(channelName, tabName) {
+  const card = document.querySelector(`.channel-card[data-channel="${channelName}"]`);
+  if (!card) return;
+
+  // Update tab buttons
+  card.querySelectorAll('.channel-tab').forEach(t =>
+    t.classList.toggle('active', t.dataset.tab === tabName));
+
+  // Update tab content
+  card.querySelectorAll('.tab-content').forEach(t =>
+    t.classList.toggle('active', t.dataset.tabContent === tabName));
+
+  loadTabData(channelName, tabName);
+}
+
+function loadTabData(channelName, tabName) {
+  if (tabName === 'logs')     loadLogs(channelName);
+  if (tabName === 'schedule') loadConfig(channelName, 'schedule');
+  if (tabName === 'env')      loadConfig(channelName, 'env');
+}
+
+
+// =========================================================================
+// CHANNEL ACTIONS
+// =========================================================================
+
+async function channelAction(name, action) {
+  if (action === 'start') {
+    // A timed channel reads lengths ahead of time; while some are missing, a
+    // timed change may pause the stream to measure one on the spot.
+    const ch = channels.find(c => c.name === name);
+    const lengths = ch && ch.lengths;
+    if (lengths && lengths.known < lengths.total) {
+      const left = lengths.total - lengths.known;
+      const starts = lengths.timed ? 'This channel has a timed schedule and ' : '';
+      const why = lengths.timed
+        ? 'Starting now can pause the stream at a timed change while one is measured.'
+        : 'Starting now reads them alongside the broadcast, which can slow this machine until they are done.';
+      if (!confirm(`${starts}${left.toLocaleString()} file ${left === 1 ? 'length is' : 'lengths are'} ` +
+                   `still to be read.\n\n${why} Start anyway?`)) return;
+    }
+  }
+  const labels = {
+    start:   `Starting ${name}...`,
+    stop:    `Stopping ${name}...`,
+    restart: `Restarting ${name}...`,
+  };
+
+  toast(labels[action] || `${action} ${name}...`, 'info');
+  await apiAction(`/api/channels/${name}/${action}`, `${name}: ${action} complete`);
+}
+
+async function sendSignal(name, signal) {
+  await apiAction(`/api/channels/${name}/signal/${signal}`, `${name}: ${signal} signal sent`);
+}
+
+
+// =========================================================================
+// LINKS AND APPLICATION SETTINGS (native mode)
+// =========================================================================
+
+// Every address a channel can be watched at, most local first.
+function channelLinks(name) {
+  const port = runtime.viewer_port;
+  const links = [
+    { label: 'This computer', url: `http://${location.hostname}:${port}/${name}/` },
+  ];
+  if (runtime.lan_address) links.push({ label: 'Your network', url: `http://${runtime.lan_address}:${port}/${name}/` });
+  if (runtime.public_url)  links.push({ label: 'Public',       url: `${runtime.public_url}/${name}/` });
+  links.push({ label: 'Stream (OBS/VLC)', url: `http://${location.hostname}:${port}/${name}/stream.m3u8` });
+  return links;
+}
+
+async function copyLink(url) {
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('Link copied', 'success');
+  } catch {
+    toast(url, 'info');   // clipboard blocked: at least show it
+  }
+}
+
+async function openAppSettings() {
+  let data;
+  try { data = await api('/api/settings'); } catch { toast('Could not load settings', 'error'); return; }
+  document.getElementById('as-channels').value     = data.channels_dir;
+  document.getElementById('as-folders').style.display = 'none';
+  document.getElementById('as-viewer-host').value  = data.saved.viewer_host;
+  document.getElementById('as-viewer-port').value  = data.saved.viewer_port;
+  document.getElementById('as-console-port').value = data.saved.console_port;
+  document.getElementById('as-public-url').value   = data.saved.public_url;
+  document.getElementById('as-web').checked        = !!data.saved.web_console;
+  document.getElementById('as-roots').value        = (data.saved.media_roots || []).join('\n');
+  for (const kind of ['watermark', 'picture', 'video', 'sound', 'font'])
+    document.getElementById(`as-up-${kind}`).value = data.saved[`upload_${kind}_mb`];
+  document.getElementById('as-up-files').value     = data.saved.upload_max_files;
+  document.getElementById('as-console-port-note').textContent = data.running.console_port;
+  loadAccounts();
+
+  const notes = document.getElementById('as-messages');
+  notes.innerHTML = '';
+  const add = (text) => { const d = document.createElement('div'); d.className = 'warn'; d.textContent = text; notes.appendChild(d); };
+  const pending = Object.keys(data.saved).filter(k => String(data.saved[k]) !== String(data.running[k]) && !data.overridden.includes(k));
+  if (pending.length) add('Saved changes are waiting for a restart of TVV Man to take effect.');
+  if (data.overridden.length) add(`Fixed for this run by how TVV Man was started (environment variables): ${data.overridden.join(', ').replace(/_/g, ' ')}.`);
+
+  const panel = document.getElementById('app-settings');
+  panel.classList.add('open');
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// First launch: one question, then straight to the normal page.
+async function saveWelcome() {
+  try {
+    const saved = (await api('/api/settings')).saved;
+    const result = await api('/api/settings', 'PUT', { ...saved, channels_dir: document.getElementById('wl-folder').value.trim() });
+    if (!result.ok) { toast(result.error || 'Could not use that folder', 'error'); return; }
+    document.getElementById('welcome').classList.remove('open');
+    toast('Ready — press New channel to create your first one', 'success');
+    loadChannels();
+  } catch { toast('Could not save', 'error'); }
+}
+
+async function saveAppSettings() {
+  try {
+    const result = await api('/api/settings', 'PUT', {
+      channels_dir: document.getElementById('as-channels').value.trim(),
+      viewer_host:  document.getElementById('as-viewer-host').value,
+      viewer_port:  document.getElementById('as-viewer-port').value,
+      console_port: document.getElementById('as-console-port').value,
+      public_url:   document.getElementById('as-public-url').value,
+      web_console:  document.getElementById('as-web').checked,
+      media_roots:  document.getElementById('as-roots').value.split('\n').map(s => s.trim()).filter(Boolean),
+      ...Object.fromEntries(['watermark', 'picture', 'video', 'sound', 'font'].map(
+        kind => [`upload_${kind}_mb`, document.getElementById(`as-up-${kind}`).value])),
+      upload_max_files: document.getElementById('as-up-files').value,
+    });
+    if (!result.ok) { toast(result.error || 'Could not save settings', 'error'); return; }
+    toast(result.restart_needed ? 'Saved — quit and start TVV Man again to apply' : 'Saved', 'success');
+    if (result.channels_moved) { toast('Now showing the channels in the new folder', 'info'); loadChannels(); }
+    openAppSettings();   // refresh the "waiting for restart" note
+  } catch {
+    toast('Could not save settings', 'error');
+  }
+}
+
+
+// =========================================================================
+// UPLOADING A FILE INTO A CHANNEL'S FOLDER
+// =========================================================================
+// Pictures, videos, sounds and fonts a channel uses live in its own folder.
+// Any picker for one of them can also take a new file from this computer.
+
+// Which size limit a file comes under, by its extension (the console decides; this only saves a wasted upload).
+const UPLOAD_KINDS = {
+  picture: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp'],
+  video:   ['mp4', 'mkv', 'mov', 'webm', 'avi', 'm4v', 'ts'],
+  sound:   ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'wav'],
+  font:    ['ttf', 'otf'],
+};
+
+// Ask for a file and send it. Resolves to the server's answer ({name, ...lists}) or null.
+// purpose 'watermark': it becomes the channel's one watermark, replacing the last one uploaded.
+function uploadFile(channel, accept, purpose) {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.onchange = async () => {
+      const file = input.files[0];
+      if (!file) { resolve(null); return; }
+      // Too big? Say so now rather than after sending all of it.
+      try {
+        const limits = (await api('/api/info')).upload_limits || {};
+        const ending = file.name.split('.').pop().toLowerCase();
+        const kind = purpose === 'watermark' ? 'watermark' : Object.keys(UPLOAD_KINDS).find(k => UPLOAD_KINDS[k].includes(ending));
+        if (kind && limits[kind] && file.size > limits[kind] * 1048576) {
+          toast(`${file.name} is ${(file.size / 1048576).toFixed(1)} MB. A ${kind} can be at most ${limits[kind]} MB here.`, 'error');
+          resolve(null); return;
+        }
+      } catch { /* the console will check it anyway */ }
+      toast(`Uploading ${file.name}…`, 'info');
+      const body = new FormData();
+      if (purpose) body.append('purpose', purpose);
+      body.append('file', file);
+      try {
+        const response = await fetch(`/api/channels/${channel}/upload`, { method: 'POST', body });
+        if (response.status === 413 && !(response.headers.get('Content-Type') || '').includes('json')) {
+          toast(`${file.name} is larger than uploads are allowed to be`, 'error'); resolve(null); return;
+        }
+        const result = await response.json();
+        if (!result.ok) { toast(result.error || 'Could not upload that file', 'error'); resolve(null); return; }
+        toast(`${result.name} is in the channel's folder`, 'success');
+        resolve(result);
+      } catch { toast('The upload did not finish', 'error'); resolve(null); }
+    };
+    input.click();
+  });
+}
+// ...and choose it in a plain <select>.
+async function uploadInto(channel, accept, selectId, then, purpose) {
+  const result = await uploadFile(channel, accept, purpose);
+  if (!result) return;
+  const select = document.getElementById(selectId);
+  if (![...select.options].some(o => o.value === result.name)) select.add(new Option(result.name, result.name));
+  select.value = result.name;
+  if (then) then();
+}
+
+// =========================================================================
+// WHO IS USING THE CONSOLE, AND ACCOUNTS
+// =========================================================================
+// The app's own window is never asked to sign in. A web browser is, when
+// that has been switched on in Settings (the rules are in access.py; the
+// page only hides what the server would refuse anyway).
+
+let me = { app: true, admin: true, may_create: true, name: '' };
+
+async function loadSession() {
+  try {
+    const info = await (await fetch('/api/session')).json();
+    if (!info.signed_in) { location.href = '/login'; return; }
+    me = info;
+  } catch { return; }
+  document.body.classList.toggle('limited', !me.admin);
+  document.body.classList.toggle('no-create', !me.may_create);
+  document.body.classList.toggle('no-fillers', !me.may_fillers);
+  document.body.classList.toggle('no-watermark', !me.may_watermark);
+  document.getElementById('who').textContent = me.app ? '' : `Signed in as ${me.name}`;
+  document.getElementById('signout-btn').style.display = me.app ? 'none' : '';
+  document.getElementById('password-btn').style.display = me.app ? 'none' : '';
+}
+function togglePasswordPanel() {
+  const panel = document.getElementById('pw-panel');
+  ['pw-current', 'pw-new', 'pw-again'].forEach(id => document.getElementById(id).value = '');
+  if (panel.classList.toggle('open')) document.getElementById('pw-current').focus();
+}
+async function changePassword() {
+  const [current, fresh, again] = ['pw-current', 'pw-new', 'pw-again'].map(id => document.getElementById(id).value);
+  if (fresh !== again) { toast('The two new passwords are not the same', 'error'); return; }
+  let result;
+  try { result = await api('/api/password', 'POST', { current, new: fresh }); } catch { toast('Could not change the password', 'error'); return; }
+  if (!result.ok) { toast(result.error || 'Could not change the password', 'error'); return; }
+  toast('Password changed', 'success');
+  togglePasswordPanel();
+}
+async function signOut() {
+  await api('/api/logout', 'POST');
+  location.href = '/login';
+}
+
+let accounts = [];
+async function loadAccounts() {
+  const data = await api('/api/users');
+  accounts = data.users || [];
+  renderAccounts();
+}
+function renderAccounts(editing = null) {
+  const names = channels.map(c => c.name);
+  const form = (u) => `
+    <tr><td colspan="4"><div class="se-timed" style="margin:6px 0;">
+      <div class="row"><span class="config-note">Name:</span>
+        <input type="text" id="ac-name" value="${esc(u.name)}" ${u.name ? 'readonly' : ''} autocomplete="off">
+        <span class="config-note">${u.name ? 'New password (leave empty to keep):' : 'Password (10 characters or more):'}</span>
+        <input type="password" id="ac-password" autocomplete="new-password"></div>
+      <div class="row"><label><input type="checkbox" id="ac-admin" ${u.admin ? 'checked' : ''} onchange="document.getElementById('ac-limits').style.display = this.checked ? 'none' : ''">
+        Administrator: every channel, settings, the tunnel and accounts</label></div>
+      <div id="ac-limits" style="${u.admin ? 'display:none' : ''}">
+        <div class="row"><span class="config-note">Channels:</span>
+          ${names.map(n => `<label><input type="checkbox" class="ac-channel" value="${esc(n)}" ${u.channels.includes(n) ? 'checked' : ''}> ${esc(n)}</label>`).join('') || '<span class="config-note">no channels yet</span>'}</div>
+        <div class="row"><label><input type="checkbox" id="ac-create" ${u.may_create ? 'checked' : ''}> May create new channels (and manages the ones it creates)</label></div>
+        <div class="row"><label><input type="checkbox" id="ac-fillers" ${u.may_fillers ? 'checked' : ''}> May make and change fillers (without this it can still use the ones there are)</label></div>
+        <div class="row"><label><input type="checkbox" id="ac-watermark" ${u.may_watermark ? 'checked' : ''}> May upload and change the watermark</label></div>
+        <div class="row"><span class="config-note">No account but an administrator can set a channel to start with TVV Man.
+          Every account can change its own password once signed in.</span></div>
+      </div>
+      <div class="row"><button class="btn btn-green" onclick="saveAccount()">Save account</button>
+        <button class="btn" onclick="renderAccounts()">Cancel</button></div>
+    </div></td></tr>`;
+  document.getElementById('as-accounts').innerHTML = `
+    <table class="as-users" style="margin:10px 0;">
+      <tr><th>Account</th><th>Can manage</th><th></th><th></th></tr>
+      ${accounts.map(u => editing === u.name ? form(u) : `<tr>
+        <td>${esc(u.name)}</td>
+        <td>${u.admin ? 'everything (administrator)' : (esc(u.channels.join(', ')) || 'no channels') + (u.may_create ? '; may create channels' : '')
+              + (u.may_fillers ? '; fillers' : '') + (u.may_watermark ? '; watermark' : '')}</td>
+        <td><button class="btn" onclick="renderAccounts('${esc(u.name)}')">Change</button></td>
+        <td><button class="btn btn-red" onclick="removeAccount('${esc(u.name)}')">Remove</button></td></tr>`).join('')}
+      ${editing === '' ? form({ name: '', admin: false, channels: [], may_create: false, may_fillers: false, may_watermark: false }) : ''}
+    </table>
+    ${accounts.length ? '' : '<div class="se-help">No accounts yet: nobody can sign in from a browser until you add one.</div>'}
+    ${editing === null ? '<button class="btn btn-accent" onclick="renderAccounts(\'\')">Add an account</button>' : ''}`;
+}
+async function saveAccount() {
+  const result = await api('/api/users', 'POST', {
+    name: document.getElementById('ac-name').value.trim(),
+    password: document.getElementById('ac-password').value,
+    admin: document.getElementById('ac-admin').checked,
+    channels: [...document.querySelectorAll('.ac-channel:checked')].map(c => c.value),
+    may_create: document.getElementById('ac-create').checked,
+    may_fillers: document.getElementById('ac-fillers').checked,
+    may_watermark: document.getElementById('ac-watermark').checked,
+  });
+  if (!result.ok) { toast(result.error || 'Could not save the account', 'error'); return; }
+  toast('Account saved', 'success');
+  loadAccounts();
+}
+async function removeAccount(name) {
+  if (!confirm(`Remove the account "${name}"?`)) return;
+  await api(`/api/users/${encodeURIComponent(name)}`, 'DELETE');
+  loadAccounts();
+}
+
+
+// =========================================================================
+// QUIT (native mode)
+// =========================================================================
+// Closing the window does NOT stop broadcasting — channels that are live
+// keep going, and running TVV Man again reopens this window. Quit is the
+// deliberate "stop everything" button.
+
+async function quitApp() {
+  const live = channels.filter(ch => ch.broadcaster_status?.status === 'running').map(ch => ch.name);
+  const question = live.length
+    ? `Stop broadcasting ${live.join(', ')} and close TVV Man?`
+    : 'Close TVV Man?';
+  if (!confirm(question)) return;
+  clearInterval(refreshInterval);
+  try { await fetch('/api/quit', { method: 'POST' }); } catch { /* server already gone */ }
+  document.body.innerHTML = '<div style="padding:60px; text-align:center; font-family:sans-serif; color:#9aa3b8;">' +
+    '<h2>TVV Man has stopped</h2><p>All channels are off. You can close this window.</p></div>';
+  window.close();   // works for the app window; a normal browser tab stays open
+}
+
+
+// =========================================================================
+// NEW CHANNEL (native mode)
+// =========================================================================
+// A channel is a folder with a settings file and a schedule. This form
+// collects the few choices needed and the console writes both files.
+
+function toggleNewChannel() {
+  document.getElementById('new-channel').classList.toggle('open');
+}
+
+// Server-side folder browser: a web page can't read real paths from a
+// file-picker dialog, so the console lists folders for us.
+// `inputId` is the text box that shows the chosen folder and `listId` the
+// list of folders to click through; the same picker serves every form.
+async function pickFolder(path, inputId, listId) {
+  const list = document.getElementById(listId);
+  let data;
+  try {
+    const resp = await fetch('/api/browse?path=' + encodeURIComponent(path || ''));
+    data = await resp.json();
+  } catch { toast('Could not list folders', 'error'); return; }
+  if (!data.ok) {
+    // Typed path doesn't exist — start from the home folder instead.
+    if (path) return pickFolder('', inputId, listId);
+    toast(data.error, 'error'); return;
+  }
+  if (data.path) document.getElementById(inputId).value = data.path;
+  list.style.display = 'block';
+  list.innerHTML = '';
+  const add = (label, target) => {
+    const row = document.createElement('div');
+    row.textContent = label;
+    row.onclick = () => pickFolder(target, inputId, listId);
+    list.appendChild(row);
+  };
+  if (data.parent) add('.. (up one level)', data.parent);
+  data.entries.forEach(entry => add(entry.name, entry.path));
+  if (!data.entries.length) add('(no folders inside)', data.path);
+}
+
+function browseTo(path) { return pickFolder(path, 'nc-media', 'nc-folders'); }
+
+async function scanMedia() {
+  const path = document.getElementById('nc-media').value.trim();
+  if (!path) { toast('Choose a media folder first', 'error'); return; }
+  let data;
+  try {
+    const resp = await fetch('/api/media?path=' + encodeURIComponent(path));
+    data = await resp.json();
+  } catch { toast('Could not read that folder', 'error'); return; }
+  if (!data.ok) { toast(data.error, 'error'); return; }
+
+  document.getElementById('nc-folders').style.display = 'none';
+  document.getElementById('nc-shows-block').style.display = 'block';
+  const inter = data.intermission_types.length
+    ? `${data.intermission_types.length} intermission type(s) will play between shows`
+    : 'no intermissions folder found';
+  document.getElementById('nc-media-summary').textContent =
+    `— ${data.shows.length} found, ${inter}`;
+
+  const list = document.getElementById('nc-shows');
+  list.innerHTML = '';
+  data.shows.forEach(show => {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox'; box.value = show.name;
+    const name = document.createElement('span'); name.textContent = show.name;
+    const count = document.createElement('span'); count.className = 'count';
+    count.textContent = `${show.episodes} ep`;
+    label.append(box, name, count);
+    list.appendChild(label);
+  });
+  if (!data.shows.length) list.textContent = 'No show folders with video files in here.';
+}
+
+function checkAllShows(on) {
+  document.querySelectorAll('#nc-shows input[type=checkbox]').forEach(b => b.checked = on);
+}
+
+async function createChannel() {
+  const body = {
+    name:              document.getElementById('nc-name').value.trim(),
+    media_path:        document.getElementById('nc-media').value.trim(),
+    shows:             [...document.querySelectorAll('#nc-shows input:checked')].map(b => b.value),
+    output_resolution: document.getElementById('nc-resolution').value,
+    video_encoder:     document.getElementById('nc-encoder').value,
+  };
+  try {
+    const resp = await fetch('/api/channels', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const result = await resp.json();
+    if (!result.ok) { toast(result.error || 'Could not create channel', 'error'); return; }
+    toast(`Channel "${result.name}" created — adjust its schedule, then press Start`, 'success');
+    toggleNewChannel();
+    document.getElementById('nc-name').value = '';
+    await loadChannels();
+    openScheduleEditor(result.name);   // straight into the schedule for the new channel
+  } catch {
+    toast('Could not create channel — check console.py logs', 'error');
+  }
+}
+
+
+// =========================================================================
+// SCHEDULE EDITOR
+// =========================================================================
+// A form over shows.yaml. The file stays the source of truth: opening the
+// editor reads it, saving writes it, and the text editor in the Schedule
+// tab keeps working on the same file.
+//
+// What a schedule MEANS is not decided here. The page sends the form to the
+// console after every change and gets back the problems, and one sentence
+// per step saying what it will do (engine/schedule_model.py writes those).
+// The dry run works the same way. So the page never has its own idea of
+// the rules that could drift from the broadcaster's.
+//
+// `se` is the working copy while the form is open:
+//   shows  [{name, on, opts, episodes, onDisk}]         on = part of the channel
+//   types  [{name, on, repeat, groups, files, onDisk,   intermission types
+//            groupRules: [{name, rule}]}]               rule = 'inherit' (the type's) or a group's own
+//   steps  [{kind, from: 'all' | [names], rotation: 'round'|'free'|N, overrides: [{name, rule}]}]
+//   extra  untouched top-level keys from the file
+
+let se = null;
+let seCheckTimer = null;
+
+const esc = (v) => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function openScheduleEditor(name) {
+  let data;
+  try {
+    data = await (await fetch(`/api/channels/${name}/schedule`)).json();
+  } catch { toast('Could not load the schedule', 'error'); return; }
+  if (!data.ok) {
+    toast(`shows.yaml can't be read as a form — fix it as text first. ${data.error}`, 'error');
+    return;
+  }
+  const form = data.form, lib = data.library;
+  const lower = (x) => String(x).toLowerCase();
+
+  // Shows: the channel's own first (in file order), then the rest of the library.
+  const diskShows = new Map(lib.shows.map(s => [lower(s.name), s]));
+  const shows = Object.entries(form.shows).map(([n, opts]) => ({
+    name: n, on: true, opts: { ...opts },
+    episodes: diskShows.get(lower(n))?.episodes ?? 0, onDisk: diskShows.has(lower(n)),
+  }));
+  const have = new Set(shows.map(s => lower(s.name)));
+  lib.shows.filter(s => !have.has(lower(s.name))).forEach(s => shows.push({
+    name: s.name, on: false, opts: { ...data.defaults }, episodes: s.episodes, onDisk: true }));
+
+  const diskTypes = new Map(lib.intermission_types.map(t => [t.name, t]));
+  const types = [...new Set([...Object.keys(form.types), ...diskTypes.keys()])].map(n => {
+    const groups = diskTypes.get(n)?.groups || [];
+    const own = form.types[n]?.groups || {};       // groups given a clip rule of their own
+    return {
+      name: n, on: n in form.types, repeat: form.types[n]?.repeat ?? 'all',
+      groups, files: diskTypes.get(n)?.files ?? 0, onDisk: diskTypes.has(n),
+      groupRules: [...new Set([...groups, ...Object.keys(own)])].map(g => ({ name: g, rule: own[g] ?? 'inherit' })),
+    };
+  });
+
+  const stepsIn = (steps) => steps.map(s => s.kind === 'filler' ? seFillerStep(s.seconds) : ({
+                                  kind: s.kind, from: s.from === 'all' ? 'all' : s.from.slice(), rotation: s.rotation, file: s.file || '',
+                                  overrides: Object.entries(s.overrides || {}).map(([n, rule]) => ({ name: n, rule })) }));
+  se = {
+    channel: name, shows, types, extra: form.extra || {},
+    // Every schedule the channel has: the generic one first, then the timed ones.
+    // `se.steps` (below) is always the steps of the one being looked at.
+    schedules: [{ name: '', steps: stepsIn(form.steps) },
+                ...(form.timed || []).map(t => ({ name: t.name, when: { every: 1, since: '', ...t.when, days: [...t.when.days] },
+                                                  at_start: t.at_start, at_end: t.at_end, steps: stepsIn(t.steps) }))],
+    current: 0, timedInfo: data.timed || [], week: data.week || null,
+    fitClips: form.fit_clips || null, files: {},
+    fillers: (form.fillers || []).map(f => ({ name: f.name, background: f.background, audio: f.audio,
+                                              texts: (f.texts || []).map(t => ({ ...t })) })),
+    fillerPreviews: {}, fillerSel: {}, fillerSize: data.filler_size || [1280, 720],
+    fillerFiles: data.filler_files || { backgrounds: [], audio: [], fonts: [] },
+    sentences: data.sentences || [], errors: data.errors || [], warnings: data.warnings || [],
+    libraryMissing: !!lib.unavailable, libraryPath: lib.path,
+    dry: { picks: 30, fresh: false, start: '', result: null, open: {} },
+  };
+  Object.defineProperty(se, 'steps', { get() { return this.schedules[this.current].steps; },
+                                       set(v) { this.schedules[this.current].steps = v; } });
+  document.getElementById('se-title').textContent = `Schedule — ${name}`;
+  renderSe();
+  seLoadTracks();       // the names of each show's sound and subtitle tracks arrive a moment later
+  const panel = document.getElementById('schedule-editor');
+  panel.classList.add('open');
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function closeScheduleEditor() {
+  document.getElementById('schedule-editor').classList.remove('open');
+  clearTimeout(seCheckTimer);
+  se = null;
+}
+
+// The form as the console expects it (schedule_config.from_form).
+const stepsOut = (steps) => steps.map(s => s.kind === 'filler' ? { kind: 'filler', seconds: s.seconds } : ({
+  kind: s.kind, from: s.from, rotation: s.rotation, overrides: Object.fromEntries(s.overrides.map(o => [o.name, o.rule])),
+  file: seCanNameFile(s) ? (s.file || '') : '' }));
+function seForm() {
+  return {
+    shows: Object.fromEntries(se.shows.filter(s => s.on).map(s => [s.name, s.opts])),
+    types: Object.fromEntries(se.types.filter(t => t.on).map(t => [t.name, {
+      repeat: t.repeat,
+      groups: Object.fromEntries(t.groupRules.filter(g => g.rule !== 'inherit').map(g => [g.name, g.rule])),
+    }])),
+    steps: stepsOut(se.schedules[0].steps),
+    timed: se.schedules.slice(1).map(t => ({ name: t.name, when: t.when, at_start: t.at_start, at_end: t.at_end,
+                                             steps: stepsOut(t.steps) })),
+    fillers: se.fillers.map(seFillerOut),
+    fit_clips: se.fitClips || null,
+    extra: se.extra,
+  };
+}
+
+// Ask the console what the form now says. Runs shortly after each change,
+// and only fills in the messages and sentences — the controls aren't
+// redrawn, so nothing loses focus mid-typing.
+function seCheckSoon() {
+  clearTimeout(seCheckTimer);
+  seCheckTimer = setTimeout(seCheck, 250);
+}
+async function seCheck() {
+  if (!se) return;
+  const channel = se.channel;
+  try {
+    const data = await api(`/api/channels/${channel}/schedule/check`, 'POST', { form: seForm() });
+    if (!se || se.channel !== channel) return;
+    se.sentences = data.sentences; se.errors = data.errors; se.warnings = data.warnings;
+    se.timedInfo = data.timed || []; se.week = data.week || null;
+    showSeFeedback();
+  } catch { /* console briefly unreachable */ }
+}
+
+function showSeFeedback() {
+  const box = document.getElementById('se-messages');
+  box.innerHTML = '';
+  const add = (cls, text) => { const d = document.createElement('div'); d.className = cls; d.textContent = text; box.appendChild(d); };
+  se.errors.forEach(e => add('err', e));
+  se.warnings.forEach(w => add('warn', w));
+  if (se.libraryMissing) add('warn', `Media folder not available (${se.libraryPath || 'MEDIA_PATH not set'}) — only shows already on the channel are listed.`);
+  const info = se.current ? se.timedInfo[se.current - 1] : null;
+  const sentences = se.current ? (info?.steps || []) : se.sentences;
+  se.steps.forEach((_, i) => {
+    const el = document.getElementById(`se-sentence-${i}`);
+    if (el) el.textContent = sentences[i] || '';
+  });
+  const when = document.getElementById('se-when');
+  if (when) when.textContent = info?.when || '';
+  const week = document.getElementById('se-week');
+  if (week) week.innerHTML = seWeekStrip();
+}
+
+// ---- small form pieces ---------------------------------------------------
+
+function seSet(path, value, redraw = true) {
+  const keys = path.split('.'); const last = keys.pop();
+  keys.reduce((o, k) => o[k], se)[last] = value;
+  if (redraw) renderSe(); else seCheckSoon();
+}
+function seGet(path) { return path.split('.').reduce((o, k) => o[k], se); }
+
+// A rule that is a word or a number: a dropdown, plus a number box when
+// "a number" is chosen. `path` says where in `se` the value lives.
+function ruleField(path, value, words, numberLabel) {
+  const isNumber = typeof value === 'number';
+  return `<select onchange="seSetRule('${path}', this.value)">
+            ${words.map(([word, label]) => `<option value="${word}" ${value === word ? 'selected' : ''}>${label}</option>`).join('')}
+            <option value="#" ${isNumber ? 'selected' : ''}>${numberLabel}</option></select>
+          ${isNumber ? `<input type="number" min="1" value="${value}" onchange="seSet('${path}', Math.max(1, parseInt(this.value) || 1))">` : ''}`;
+}
+function seSetRule(path, value) {
+  seSet(path, value === '#' ? (typeof seGet(path) === 'number' ? seGet(path) : 2) : value);
+}
+
+const REPEAT_RULES   = [['all', 'once all have played'], ['never', 'never']];
+
+// "Repeat episodes / clips" has two kinds of number: after N have played,
+// everything at once (stored as the number), and each on its own, once N
+// others have played since it did (stored as "each N"; engine/schedule_model.py).
+const eachCount = (v) => (typeof v === 'string' && v.startsWith('each ')) ? parseInt(v.slice(5)) || 1 : null;
+function repeatField(path, value, words, noun) {
+  const each = eachCount(value), atOnce = typeof value === 'number' ? value : null;
+  const count = each ?? atOnce;
+  const option = (v, label, on) => `<option value="${v}" ${on ? 'selected' : ''}>${label}</option>`;
+  return `<select onchange="seSetRepeat('${path}', this.value)">
+            ${words.map(([word, label]) => option(word, label, value === word)).join('')}
+            ${option('#', `after a number of ${noun}s, all at once`, atOnce !== null)}
+            ${option('each#', `each on its own, after a number of other ${noun}s`, each !== null)}</select>
+          ${count !== null ? `<input type="number" min="1" value="${count}" title="${each !== null
+              ? `How many other ${noun}s have to play before one that has played can come round again`
+              : `How many ${noun}s play before every one can come round again`}" onchange="seSetRepeatCount('${path}', this.value)">` : ''}`;
+}
+function seSetRepeat(path, choice) {
+  const now = seGet(path);
+  const count = typeof now === 'number' ? now : (eachCount(now) || 2);
+  seSet(path, choice === '#' ? count : choice === 'each#' ? `each ${count}` : choice);
+}
+function seSetRepeatCount(path, text) {
+  const count = Math.max(1, parseInt(text) || 1);
+  seSet(path, eachCount(seGet(path)) !== null ? `each ${count}` : count);
+}
+const ROTATION_RULES = [['round', 'each gets a turn before any repeats'], ['free', 'any of them, at any time']];
+
+// Options for picking an intermission source, drawn as a tree: a type on its
+// own line, its groups branching off underneath. `values` are "type" or
+// "type/group", each type's groups following it.
+function seTreeOptions(values) {
+  let under = null;
+  return values.map((value, k) => {
+    const cut = value.indexOf('/');
+    if (cut < 0) {
+      under = value;
+      return `<option value="${esc(value)}">${esc(value)} — any of its groups</option>`;
+    }
+    const type = value.slice(0, cut), next = values[k + 1];
+    // The type itself isn't on offer (already chosen): still head the branch.
+    const head = under === type ? '' : `<option disabled>${esc(type)}</option>`;
+    under = type;
+    const last = !next || !next.startsWith(type + '/');
+    return `${head}<option value="${esc(value)}">&nbsp;&nbsp;${last ? '└─' : '├─'} ${esc(value.slice(cut + 1))}</option>`;
+  }).join('');
+}
+
+// ---- sound and subtitle tracks, by name ------------------------------------
+// A track is chosen by its number, which says nothing by itself. The console
+// reads the names from the show's first episode (files of one show nearly
+// always carry the same tracks in the same order), and the two boxes become
+// lists. Until that answer arrives, or if the file can't be read, they stay
+// plain number boxes.
+//   show.tracks: undefined = not asked yet, null = asked, {file, audio, subtitles} = known
+
+function trackName(t) {
+  const name = [t.language, t.title].filter(Boolean).join(', ') || 'unnamed';
+  return `${t.index} — ${name} (${[t.detail, ...t.flags].filter(Boolean).join(', ')})`;
+}
+// A track chosen from the list is remembered by its language and title as
+// well as its number (opts.audio_pick / opts.subtitle_pick), and the
+// broadcaster finds it by those in each file: episodes of one show don't
+// always keep their tracks in the same order. A number typed into the plain
+// box is just that number.
+const pickKey = (key) => key.replace('_track', '_pick');
+const samePick = (t, pick) => pick && (t.language || '').toLowerCase() === (pick.language || '').toLowerCase() &&
+                              (t.title || '').toLowerCase() === (pick.title || '').toLowerCase();
+function seSetTrack(i, key, value) {
+  const show = se.shows[i];
+  const tracks = show.tracks && (key === 'audio_track' ? show.tracks.audio : show.tracks.subtitles);
+  const track = tracks && tracks.find(t => t.index === value);
+  show.opts[key] = value;
+  if (track && (track.language || track.title)) show.opts[pickKey(key)] = { language: track.language || '', title: track.title || '' };
+  else delete show.opts[pickKey(key)];
+  seCheckSoon();
+}
+function trackPicker(i, key, show, withOff) {
+  const value = show.opts[key];
+  const tracks = show.tracks && (key === 'audio_track' ? show.tracks.audio : show.tracks.subtitles);
+  const lowest = withOff ? -1 : 0;
+  if (!tracks) {
+    return `<input type="number" min="${lowest}" value="${value}" onchange="seSetTrack(${i}, '${key}', Math.max(${lowest}, parseInt(this.value) || 0))">`;
+  }
+  // The one chosen by name, if this episode has it; otherwise the one with the number.
+  const pick = value >= 0 ? show.opts[pickKey(key)] : null;
+  const chosen = (pick && tracks.find(t => samePick(t, pick))) || tracks.find(t => t.index === value);
+  const listed = !!chosen || (withOff && value === -1);
+  return `<select style="max-width:270px;" title="As in ${esc(show.tracks.file)}. Found by its language and title in every episode, whatever order their tracks are in."
+            onchange="seSetTrack(${i}, '${key}', parseInt(this.value))">
+      ${withOff ? `<option value="-1" ${value === -1 ? 'selected' : ''}>off</option>` : ''}
+      ${tracks.map(t => `<option value="${t.index}" ${t === chosen ? 'selected' : ''} ${t.usable ? '' : 'disabled'}>${esc(trackName(t))}${t.usable ? '' : ' — picture-based, can\'t be shown'}</option>`).join('')}
+      ${listed ? '' : `<option value="${value}" selected>${value} — not in the first episode</option>`}
+    </select>`;
+}
+async function seLoadTracks() {
+  if (!se) return;
+  const channel = se.channel;
+  const asking = se.shows.filter(s => s.on && s.onDisk && s.tracks === undefined);
+  for (const show of asking) {
+    show.tracks = null;
+    try {
+      const data = await api(`/api/channels/${channel}/tracks?show=${encodeURIComponent(show.name)}`);
+      if (!se || se.channel !== channel) return;
+      if (data.ok) show.tracks = data;
+    } catch { /* stays a number box */ }
+  }
+  // Redrawing takes the cursor out of whatever is being typed in, so wait for the next redraw then.
+  const typing = document.activeElement && document.activeElement.closest('#se-body') &&
+                 ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && document.activeElement.type !== 'checkbox';
+  if (asking.length && se && se.channel === channel && !typing) renderSe();
+}
+
+// Does a step choose between things, or name exactly one?
+const seChooses = (step) => step.kind !== 'filler' && (step.from === 'all' || step.from.length > 1 ||
+  (step.kind === 'intermission' && !step.from[0].includes('/')));
+
+// A step naming exactly one show, or one intermission group, can go further and name one file in it.
+const seCanNameFile = (step) => step.kind !== 'filler' && step.from !== 'all' && step.from.length === 1 &&
+  (step.kind === 'show' || step.from[0].includes('/'));
+
+// A filler step has only a length; which filler shows is the fillers' own rotation.
+const seFillerStep = (seconds = 60) => ({ kind: 'filler', seconds, from: [], rotation: 'round', overrides: [] });
+
+// ---- render ----------------------------------------------------------------
+
+function renderSe() {
+  if (!se) return;
+  const onShows = se.shows.filter(s => s.on);
+  const onTypes = se.types.filter(t => t.on);
+  const showChoices = onShows.map(s => s.name);
+  const interChoices = onTypes.flatMap(t => [t.name, ...t.groups.map(g => `${t.name}/${g}`)]);
+
+  const stepRows = se.steps.map((step, i) => {
+    const isShow = step.kind === 'show', isFiller = step.kind === 'filler';
+    const all = step.from === 'all';
+    const picks = all ? [] : step.from;
+    const choices = (isShow ? showChoices : interChoices).filter(c => !picks.includes(c));
+    const chips = all
+      ? `<span class="se-any">${isShow ? 'any show on the channel' : 'any intermission type the channel uses'}</span>`
+      : picks.map((pk, j) => `<span class="se-chip">${esc(pk)}<button title="Remove" onclick="seRemovePick(${i}, ${j})">&#10005;</button></span>`).join('');
+
+    let choosing = '';
+    if (seChooses(step)) {
+      // Who an exception can be for: the step's own candidates.
+      const candidates = (isShow ? (all ? showChoices : picks)
+                                 : (all ? interChoices : picks.flatMap(p => p.includes('/') ? [p] : interChoices.filter(c => c === p || c.startsWith(p + '/')))))
+        .filter(c => !step.overrides.some(o => o.name.toLowerCase() === c.toLowerCase()));
+      choosing = `
+        <div class="se-step-rule">
+          <span class="config-note">Choosing:</span>
+          ${ruleField(`steps.${i}.rotation`, step.rotation, ROTATION_RULES, 'not again until a number of others have played…')}
+          ${step.overrides.map((o, j) => `
+            <span class="se-chip">except ${esc(o.name)}:
+              ${ruleField(`steps.${i}.overrides.${j}.rule`, o.rule, ROTATION_RULES, 'after a number of others…')}
+              <button title="Remove this exception" onclick="se.steps[${i}].overrides.splice(${j},1); renderSe()">&#10005;</button></span>`).join('')}
+          ${candidates.length ? `<select onchange="seAddOverride(${i}, this.value)"><option value="">add an exception…</option>
+              ${isShow ? candidates.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('') : seTreeOptions(candidates)}</select>` : ''}
+        </div>`;
+    }
+    return `
+      <div class="se-step">
+        <div class="se-step-main">
+          <span class="num">${i + 1}.</span>
+          <select onchange="seSetKind(${i}, this.value)">
+            <option value="show" ${isShow ? 'selected' : ''}>Show</option>
+            <option value="intermission" ${!isShow && !isFiller ? 'selected' : ''}>Intermission</option>
+            <option value="filler" ${isFiller ? 'selected' : ''}>Filler</option>
+          </select>
+          ${isFiller ? `for <input type="number" min="5" max="21600" value="${step.seconds}"
+                onchange="seSet('steps.${i}.seconds', Math.min(21600, Math.max(5, parseInt(this.value) || 60)))"> seconds` : `
+          ${chips}
+          ${choices.length ? `<select onchange="seAddPick(${i}, this.value)"><option value="">${all ? 'choose specific…' : 'add another…'}</option>
+              ${isShow ? choices.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('') : seTreeOptions(choices)}</select>` : ''}`}
+          <span class="spacer"></span>
+          <button class="btn" title="Move up" onclick="seMoveStep(${i}, -1)" ${i === 0 ? 'disabled' : ''}>&#9650;</button>
+          <button class="btn" title="Move down" onclick="seMoveStep(${i}, 1)" ${i === se.steps.length - 1 ? 'disabled' : ''}>&#9660;</button>
+          <button class="btn" title="Duplicate this step" onclick="seCopyStep(${i})">Copy</button>
+          <button class="btn btn-red" title="Remove step" onclick="se.steps.splice(${i},1); renderSe()">&#10005;</button>
+        </div>
+        ${choosing}
+        ${seCanNameFile(step) ? seFileRow(step, i) : ''}
+        <div class="se-sentence" id="se-sentence-${i}"></div>
+      </div>`;
+  }).join('');
+
+  const showRows = se.shows.map((s, i) => `
+    <tr class="${s.on ? '' : 'off'}">
+      <td><input type="checkbox" ${s.on ? 'checked' : ''} onchange="seSet('shows.${i}.on', this.checked); seLoadTracks()"></td>
+      <td>${esc(s.name)} <span class="count">${s.episodes} ep</span>${s.onDisk ? '' : '<span class="tag-missing">not in media folder</span>'}</td>
+      ${!s.on ? '<td colspan="4"></td>' : `
+      <td><select onchange="seSet('shows.${i}.opts.playback_mode', this.value)">
+            <option value="sequential" ${s.opts.playback_mode === 'sequential' ? 'selected' : ''}>in order</option>
+            <option value="random" ${s.opts.playback_mode === 'random' ? 'selected' : ''}>shuffled</option></select></td>
+      <td>${repeatField(`shows.${i}.opts.reset_episodes_after`, s.opts.reset_episodes_after, REPEAT_RULES, 'episode')}</td>
+      <td>${trackPicker(i, 'audio_track', s, false)}</td>
+      <td>${trackPicker(i, 'subtitle_track', s, true)}</td>`}
+    </tr>`).join('');
+
+  const typeRows = se.types.map((t, i) => `
+    <tr class="${t.on ? '' : 'off'}">
+      <td><input type="checkbox" ${t.on ? 'checked' : ''} onchange="seSet('types.${i}.on', this.checked)"></td>
+      <td><strong>${esc(t.name)}</strong> <span class="count">${t.files} clips in ${t.groups.length} group${t.groups.length === 1 ? '' : 's'}${t.groups.length && !(t.on && t.groupRules.length > 1) ? ': ' + esc(t.groups.join(', ')) : ''}</span>${t.onDisk ? '' : '<span class="tag-missing">not in media folder</span>'}</td>
+      ${!t.on ? '<td></td>' : `<td>${repeatField(`types.${i}.repeat`, t.repeat, REPEAT_RULES, 'clip')}</td>`}
+    </tr>${!t.on || t.groupRules.length < 2 ? '' : t.groupRules.map((g, j) => `
+    <tr class="se-group">
+      <td></td>
+      <td><span class="se-branch">${j === t.groupRules.length - 1 ? '└─' : '├─'}</span> ${esc(g.name)}${t.groups.includes(g.name) ? '' : '<span class="tag-missing">not in media folder</span>'}</td>
+      <td>${repeatField(`types.${i}.groupRules.${j}.rule`, g.rule, [['inherit', `same as ${esc(t.name)}`], ...REPEAT_RULES], 'clip')}</td>
+    </tr>`).join('')}`).join('');
+
+  // Keep scroll positions of the long lists across the redraw.
+  const scrolls = [...document.querySelectorAll('#se-body .se-scroll')].map(el => el.scrollTop);
+
+  document.getElementById('se-body').innerHTML = `
+    <div class="se-section">
+      <h3>Running order</h3>
+      <div class="se-help">The channel plays these steps top to bottom, then starts again from the top. A step can name one thing, or
+        choose between several. A step that chooses has a rule for how soon the same one may come up again; the line under each
+        step says exactly what it will do. Steps choosing from the same set take turns together.</div>
+      <div class="se-help">The <em>generic schedule</em> plays whenever nothing else applies. A <em>timed schedule</em> is a running
+        order of its own that takes over at set times: every day, on some days of the week, or on one date. Give it an end
+        time, or none: with no end time its steps play once, then the channel carries on with whatever schedule applies.</div>
+      <div class="se-tabs">
+        ${se.schedules.map((sch, k) => `<button class="btn ${k === se.current ? 'on' : ''}" onclick="se.current = ${k}; renderSe()">${k ? esc(sch.name || 'unnamed') : 'Generic schedule'}</button>`).join('')}
+        <button class="btn btn-accent" onclick="seAddTimed()">Add a timed schedule</button>
+      </div>
+      ${se.current ? seTimedSettings(se.schedules[se.current]) : ''}
+      <div id="se-week" class="se-week"></div>
+      ${se.schedules.length > 1 ? `<div class="se-timed" style="margin-top:8px;"><div class="row" style="margin:0;">
+        <label><input type="checkbox" ${se.fitClips ? 'checked' : ''} onchange="se.fitClips = this.checked ? 3 : null; renderSe()">
+          While playing only what fits before an on-the-minute change, play at most</label>
+        ${se.fitClips ? `<input type="number" min="1" max="99" value="${se.fitClips}" style="width:60px;"
+            onchange="se.fitClips = Math.max(1, parseInt(this.value) || 1); seCheckSoon()">` : '<span class="config-note">(no limit)</span>'}
+        <span class="config-note">intermission clips in a row, then a filler for the rest. Applies to every schedule on this channel.</span>
+      </div></div>` : ''}
+      ${stepRows || '<div class="se-help">No steps yet.</div>'}
+      <div class="picker-row">
+        <button class="btn btn-accent" onclick="se.steps.push({kind:'show', from:'all', rotation:'round', overrides:[]}); renderSe()">Add show step</button>
+        <button class="btn btn-accent" onclick="se.steps.push({kind:'intermission', from:'all', rotation:'round', overrides:[]}); renderSe()">Add intermission step</button>
+        <button class="btn btn-accent" onclick="se.steps.push(seFillerStep()); renderSe()">Add filler step</button>
+      </div>
+    </div>
+
+    <div class="se-section">
+      <h3>Try it</h3>
+      <div class="se-help">Run the schedule as it stands in this form — saved or not — and see what it would play and why.
+        Nothing is broadcast and the channel's history is not touched.</div>
+      <div class="picker-row">
+        <select onchange="se.dry.picks = +this.value">
+          ${[15, 30, 60, 120].map(n => `<option value="${n}" ${se.dry.picks === n ? 'selected' : ''}>${n} picks</option>`).join('')}
+        </select>
+        <select onchange="se.dry.fresh = this.value === '1'">
+          <option value="0" ${se.dry.fresh ? '' : 'selected'}>starting from where the channel is now</option>
+          <option value="1" ${se.dry.fresh ? 'selected' : ''}>starting as a brand-new channel</option>
+        </select>
+        <label class="config-note">from <input type="datetime-local" value="${esc(se.dry.start)}" onchange="se.dry.start = this.value"
+            title="When the run pretends to start. Empty means now."></label>
+        <button class="btn btn-green" onclick="seDryRun()">Run</button>
+      </div>
+      <div id="se-dry"></div>
+    </div>
+
+    <div class="se-section">
+      <h3>Shows on this channel <span class="count">${onShows.length} of ${se.shows.length}</span></h3>
+      <div class="se-help">Tick a show to put it on the channel. <em>Episode order</em>: in order, or shuffled.
+        <em>Repeat episodes</em>: when already-played episodes may come round again ("never" means the show stops coming up once it runs out).
+        "All at once" frees every episode together after that many have played, so one that has just played can come straight
+        back; "each on its own" frees each episode once that many others of the show have played since it did, so the most
+        recent ones are always held back. With episodes in order it makes little difference.
+        <em>Audio track</em> and <em>Subtitles</em> list what the show's first episode has; subtitles made of pictures rather than text can't be drawn on the picture.</div>
+      <div class="picker-row" style="margin-bottom:8px;">
+        <button class="btn" onclick="se.shows.forEach(s => s.on = true); renderSe()">Select all</button>
+        <button class="btn" onclick="se.shows.forEach(s => s.on = false); renderSe()">Select none</button>
+      </div>
+      <div class="se-scroll"><table class="se-table">
+        <tr><th></th><th>Show</th><th>Episode order</th><th>Repeat episodes</th><th>Audio track</th><th>Subtitles</th></tr>
+        ${showRows}
+      </table></div>
+    </div>
+
+    <div class="se-section">
+      <h3>Intermissions</h3>
+      <div class="se-help">Each folder inside your intermissions folder is a <em>type</em>; the folders inside a type are its <em>groups</em>.
+        Tick the types this channel uses: those are what an "any intermission" step draws on. Which group plays, and how they take turns,
+        is set on each step above. <em>Repeat clips</em>: when a group's already-played clips may come round again. A type's rule
+        covers all its groups; give a group its own where it should differ.</div>
+      ${se.types.length ? `<div class="se-scroll"><table class="se-table">
+        <tr><th></th><th>Type / group</th><th>Repeat clips</th></tr>
+        ${typeRows}
+      </table></div>` : '<div class="se-help">No intermissions folder found in the media library.</div>'}
+    </div>
+
+    <div class="se-section fillers-only">
+      <h3>Fillers <span class="count">${se.fillers.length || 'built-in'}</span></h3>
+      <div class="se-help">A filler is a holding card the channel makes itself: text over a colour, a picture or a looping video.
+        Put as many pieces of text on it as you like, each with its own place, size, colour and font.
+        It plays wherever the running order has a filler step. With several, each gets a turn before any repeats.
+        In the message, <code>{countdown}</code> becomes the time left (ticking down), <code>{time}</code> the clock time it ends
+        (<code>{time12}</code> for 9:00 PM style), and <code>{next}</code> the name of the show that follows. Pictures, videos, sound files and fonts are kept in the channel's own folder:
+        choose one that is there, or upload one from this computer.</div>
+      ${se.fillers.length ? '' : `<div class="se-help">None written, so one plain filler is used:
+        "Back in 01:05" in the middle of a black screen, silent.</div>`}
+      ${se.fillers.map((f, i) => seFillerCard(f, i)).join('')}
+      <div class="picker-row">
+        <button class="btn btn-accent" onclick="seAddFiller()">${se.fillers.length ? 'Add another filler' : 'Make my own filler'}</button>
+      </div>
+    </div>`;
+
+  document.querySelectorAll('#se-body .se-scroll').forEach((el, i) => el.scrollTop = scrolls[i] || 0);
+  showSeFeedback();
+  renderDryRun();
+  seCheckSoon();
+}
+
+// ---- step actions ----------------------------------------------------------
+
+// "Plays: the next one as usual | this file" for a step that names one show or group.
+function seFileRow(step, i) {
+  const key = `${step.kind}:${step.from[0]}`.toLowerCase();
+  const files = se.files[key];
+  if (step.file && !files) seLoadFiles(step);
+  const listed = files || [];
+  return `
+    <div class="se-step-rule">
+      <span class="config-note">Plays:</span>
+      <select onchange="seSetFileMode(${i}, this.value)">
+        <option value="" ${step.file ? '' : 'selected'}>${step.kind === 'show' ? 'its next episode, as usual' : 'a clip from the group, as usual'}</option>
+        <option value="file" ${step.file ? 'selected' : ''}>one particular file, every time…</option>
+      </select>
+      ${step.file ? `<select onchange="seSet('steps.${i}.file', this.value)">
+        ${listed.includes(step.file) || !files ? '' : `<option value="${esc(step.file)}" selected>${esc(step.file)} (not found)</option>`}
+        ${files ? listed.map(f => `<option value="${esc(f)}" ${f === step.file ? 'selected' : ''}>${esc(f)}</option>`).join('')
+                : `<option selected>${esc(step.file)}</option>`}
+      </select>` : ''}
+    </div>`;
+}
+async function seLoadFiles(step) {
+  const key = `${step.kind}:${step.from[0]}`.toLowerCase();
+  if (se.files[key]) return se.files[key];
+  se.files[key] = [];                       // (asked for; filled in below)
+  const query = step.kind === 'show' ? `show=${encodeURIComponent(step.from[0])}` : `group=${encodeURIComponent(step.from[0])}`;
+  try {
+    const data = await api(`/api/channels/${se.channel}/files?${query}`);
+    se.files[key] = data.files || [];
+  } catch { /* leaves the list empty */ }
+  renderSe();
+  return se.files[key];
+}
+async function seSetFileMode(i, mode) {
+  const step = se.steps[i];
+  if (!mode) { step.file = ''; renderSe(); return; }
+  const files = await seLoadFiles(step);
+  if (!files.length) { toast('No files found there yet — start the channel once, or check the media folder', 'error'); renderSe(); return; }
+  step.file = files[0];
+  renderSe();
+}
+
+function seSetKind(i, kind) {
+  se.steps[i] = kind === 'filler' ? seFillerStep() : { kind, from: 'all', rotation: 'round', overrides: [] };
+  renderSe();
+}
+
+// ---- timed schedules -------------------------------------------------------
+
+const SE_DAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
+const SE_BOUNDARY = (edge) => [
+  ['fluid', `once whatever is on air has finished (may run late)`],
+  ['fit', `on the minute — beforehand, play only things short enough to finish, then a filler`],
+  ['filler', `on the minute — if the next item would run past the time, play a filler until then instead`]];
+
+function seTimedSettings(t) {
+  const mode = t.when.date ? 'date' : (t.when.days.length ? 'days' : 'daily');
+  const pick = (value, options) => options.map(([v, label]) => `<option value="${v}" ${v === value ? 'selected' : ''}>${label}</option>`).join('');
+  return `
+    <div class="se-timed">
+      <div class="row">
+        <span class="config-note">Name:</span>
+        <input type="text" value="${esc(t.name)}" onchange="seSetTimed('name', this.value.trim())">
+        <span class="spacer" style="flex:1"></span>
+        <button class="btn" onclick="seCopyTimed()">Copy</button>
+        <button class="btn btn-red" onclick="seRemoveTimed()">Remove this schedule</button>
+      </div>
+      <div class="row">
+        <span class="config-note">When:</span>
+        <select onchange="seTimedMode(this.value)">${pick(mode, [['daily', 'every day'], ['days', 'on these days'], ['date', 'on one date']])}</select>
+        ${mode === 'days' ? SE_DAYS.map(([d, label]) => `<label><input type="checkbox" ${t.when.days.includes(d) ? 'checked' : ''}
+            onchange="seTimedDay('${d}', this.checked)"> ${label}</label>`).join('') : ''}
+        ${mode === 'date' ? `<input type="date" value="${esc(t.when.date)}" onchange="seSetWhen('date', this.value)">` : `
+        <select onchange="seTimedEvery(+this.value)">${pick(String(t.when.every > 1 ? t.when.every : 1),
+            [['1', 'every week'], ['2', 'every other week'], ...(t.when.every > 2 ? [[String(t.when.every), `every ${t.when.every} weeks`]] : [])])}</select>
+        ${t.when.every > 1 ? `<span class="config-note">counting from the week of</span>
+        <input type="date" value="${esc(t.when.since)}" title="Any day in a week when it should happen" onchange="seSetWhen('since', this.value)">` : ''}`}
+        <span class="config-note">from</span>
+        <input type="time" value="${esc(t.when.start)}" onchange="seSetWhen('start', this.value || '00:00')">
+        <select onchange="seSetWhen('end', this.value === 'once' ? '' : (se.schedules[se.current].when.end || '23:00'))">
+          ${pick(t.when.end ? 'until' : 'once', [['until', 'until'], ['once', 'no end time: its steps play once']])}</select>
+        ${t.when.end ? `<input type="time" value="${esc(t.when.end)}" onchange="seSetWhen('end', this.value || '23:00')">` : ''}
+      </div>
+      <div class="row">
+        <span class="config-note">Starts:</span>
+        <select onchange="seSetTimed('at_start', this.value)">${pick(t.at_start, SE_BOUNDARY())}</select>
+        ${t.when.end ? `<span class="config-note">Ends:</span>
+        <select onchange="seSetTimed('at_end', this.value)">${pick(t.at_end, SE_BOUNDARY())}</select>` : ''}
+      </div>
+      <div class="se-sentence" id="se-when"></div>
+    </div>`;
+}
+function seSetTimed(key, value) { se.schedules[se.current][key] = value; renderSe(); }
+function seSetWhen(key, value) { se.schedules[se.current].when[key] = value; renderSe(); }
+function seTimedMode(mode) {
+  const when = se.schedules[se.current].when;
+  when.date = mode === 'date' ? new Date().toLocaleDateString('en-CA') : '';
+  if (mode === 'date') { when.every = 1; when.since = ''; }
+  when.days = mode === 'days' ? [SE_DAYS[(new Date().getDay() + 6) % 7][0]] : [];
+  renderSe();
+}
+function seTimedEvery(weeks) {
+  const when = se.schedules[se.current].when;
+  when.every = weeks;
+  when.since = weeks > 1 ? (when.since || new Date().toLocaleDateString('en-CA')) : '';
+  renderSe();
+}
+function seTimedDay(day, on) {
+  const when = se.schedules[se.current].when;
+  when.days = SE_DAYS.map(([d]) => d).filter(d => d === day ? on : when.days.includes(d));
+  renderSe();
+}
+function seUnusedName(base) {
+  const taken = new Set(se.schedules.map(s => s.name.toLowerCase()));
+  let name = base, n = 2;
+  while (taken.has(name.toLowerCase())) name = `${base} ${n++}`;
+  return name;
+}
+function seAddTimed() {
+  se.schedules.push({ name: seUnusedName('Evening'), when: { start: '21:00', end: '23:00', days: [], date: '', every: 1, since: '' },
+                      at_start: 'fluid', at_end: 'fluid', steps: [{ kind: 'show', from: 'all', rotation: 'round', overrides: [] }] });
+  se.current = se.schedules.length - 1;
+  renderSe();
+}
+function seCopyTimed() {
+  const t = se.schedules[se.current];
+  se.schedules.push({ ...JSON.parse(JSON.stringify(t)), name: seUnusedName(t.name || 'Copy') });
+  se.current = se.schedules.length - 1;
+  renderSe();
+}
+function seRemoveTimed() {
+  se.schedules.splice(se.current, 1);
+  se.current = 0;
+  renderSe();
+}
+// The coming week, half hour by half hour: which schedule is in force.
+const seColour = (name) => {
+  const k = se.schedules.findIndex(s => s.name === name);
+  return k > 0 ? `hsl(${(k * 67 + 150) % 360} 55% 45%)` : 'transparent';
+};
+function seWeekStrip() {
+  if (!se.week || se.schedules.length < 2) return '';
+  const names = se.schedules.slice(1).map(s => s.name);
+  return `<div style="margin-bottom:6px;">The coming ${se.week.days.length > 7 ? 'two weeks' : 'week'}, midnight to midnight:
+      <span class="key"><i></i> generic</span>
+      ${names.map(n => `<span class="key"><i style="background:${seColour(n)}"></i> ${esc(n)}</span>`).join('')}</div>
+    <div class="day"><span></span><div class="hours">${[0, 3, 6, 9, 12, 15, 18, 21].map(h => `<u style="left:${h / 0.24}%">${String(h).padStart(2, '0')}:00</u>`).join('')}</div></div>
+    ${se.week.days.map((day, d) => `<div class="day"><span>${esc(day.label)}</span><div class="bar">
+        ${[3, 6, 9, 12, 15, 18, 21].map(h => `<s style="left:${h / 0.24}%"></s>`).join('')}
+        ${day.slots.map((n, k) => `<i title="${String(k >> 1).padStart(2, '0')}:${k % 2 ? '30' : '00'} ${esc(n || 'generic')}" style="background:${seColour(n)}"></i>`).join('')}
+        ${se.week.events.filter(e => e.day === d).map(e => `<b title="${esc(e.name)} at ${String(Math.floor(e.minute / 60)).padStart(2, '0')}:${String(e.minute % 60).padStart(2, '0')}"
+            style="left:${e.minute / 14.4}%; background:${seColour(e.name)}"></b>`).join('')}
+      </div></div>`).join('')}`;
+}
+
+// ---- fillers ---------------------------------------------------------------
+
+// A filler is edited on a small copy of the screen: its background, with
+// its text boxes on top. A box is dragged to where it should be; the
+// controls beside the picture change the box that is selected. The picture
+// here is drawn by the browser, so it is a close guide rather than the last
+// word — "Check with FFmpeg" draws the exact frame that will go to air.
+
+const SE_TEXT = { text: 'Back in {countdown}', x: 50, y: 50, size: 8.3, color: '#ffffff', font: '', align: 'center', outline: true };
+const SE_SAMPLES = { countdown: '01:05', time: '21:00', time12: '9:00 PM', next: 'Show Name' };
+const seIsVideo = (name) => /\.(mp4|mkv|mov|webm|avi|m4v|ts)$/i.test(name);
+const seAsset = (name) => `/api/channels/${se.channel}/asset/${encodeURIComponent(name)}`;
+
+// Fonts are loaded into the page under a name of their own, so the picture uses the real one.
+const seFontLoaded = {};
+function seFontFamily(name) {
+  const family = name ? 'tvvfont_' + name.replace(/\W/g, '_') : 'tvvfont_default';
+  if (!seFontLoaded[family]) {
+    seFontLoaded[family] = true;
+    new FontFace(family, `url(${name ? seAsset(name) : '/api/font/default'})`).load()
+      .then(face => document.fonts.add(face)).catch(() => {});
+  }
+  return family;
+}
+
+function seFillerCard(f, i) {
+  const files = se.fillerFiles;
+  const isFile = files.backgrounds.includes(f.background);
+  const looksLikeFile = /\.[A-Za-z0-9]{2,4}$/.test(f.background);
+  const mode = isFile || looksLikeFile ? f.background : (f.background.toLowerCase() === 'black' ? 'black' : '#colour');
+  const hex = /^#[0-9a-f]{6}$/i.test(f.background) ? f.background : '#000000';
+  const audioMissing = f.audio.toLowerCase() !== 'none' && !files.audio.includes(f.audio);
+  const preview = se.fillerPreviews[i];
+  const chosen = Math.min(se.fillerSel[i] ?? 0, f.texts.length - 1);
+  const box = f.texts[chosen];
+  const [w, h] = se.fillerSize;
+  const pick = (value, options) => options.map(([v, label]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(label)}</option>`).join('');
+
+  const backdrop = isFile ? (seIsVideo(f.background)
+      ? `<video src="${seAsset(f.background)}" muted autoplay loop playsinline></video>`
+      : `<img src="${seAsset(f.background)}" alt="">`) : '';
+  const boxes = f.texts.map((b, j) => {
+    const shift = { left: '0', right: '-100%' }[b.align] ?? '-50%';
+    const sample = b.text.replace(/\{(\w+)\}/g, (all, key) => SE_SAMPLES[key] ?? all) || '(empty)';
+    return `<div class="se-box ${j === chosen ? 'sel' : ''}" onpointerdown="seBoxDown(event, ${i}, ${j})"
+      style="left:${b.x}%; top:${b.y}%; transform:translate(${shift}, -50%); font-size:${b.size}cqh; color:${esc(b.color)};
+             text-align:${b.align}; font-family:${seFontFamily(b.font)}, sans-serif;
+             ${b.outline ? `-webkit-text-stroke:${(b.size / 9).toFixed(2)}cqh rgba(0,0,0,.7); paint-order:stroke fill;` : ''}">${esc(sample)}</div>`;
+  }).join('');
+
+  return `
+    <div class="se-step">
+      <div class="se-step-main">
+        <span class="num">${i + 1}.</span>
+        <input type="text" value="${esc(f.name)}" placeholder="Name" title="Name" onchange="seSetFiller(${i}, 'name', this.value.trim() || 'Filler ${i + 1}')">
+        <span class="spacer"></span>
+        <button class="btn" onclick="sePreviewFiller(${i})" title="Draw the exact frame that will go to air">Check with FFmpeg</button>
+        <button class="btn btn-red" title="Remove this filler" onclick="seRemoveFiller(${i})">&#10005;</button>
+      </div>
+      <div class="se-filler-edit">
+        <div>
+          <div class="se-canvas" id="se-canvas-${i}" style="aspect-ratio:${w} / ${h}; background:${isFile ? '#000' : (mode === 'black' ? '#000' : esc(f.background))};">
+            ${backdrop}${boxes}
+          </div>
+          <div class="se-help" style="margin-top:4px;">Drag a text to move it. Shown with 1:05 to go${isFile && seIsVideo(f.background) ? '; the video loops' : ''}.</div>
+        </div>
+        <div class="se-box-panel">
+          <div class="row"><span class="config-note">Background:</span>
+            <select onchange="seSetFiller(${i}, 'background', this.value === '#colour' ? '#202040' : this.value)">
+              <option value="black" ${mode === 'black' ? 'selected' : ''}>black</option>
+              <option value="#colour" ${mode === '#colour' ? 'selected' : ''}>a colour…</option>
+              ${files.backgrounds.map(n => `<option value="${esc(n)}" ${f.background === n ? 'selected' : ''}>${esc(n)}${seIsVideo(n) ? ' (video)' : ''}</option>`).join('')}
+              ${looksLikeFile && !isFile ? `<option value="${esc(f.background)}" selected>${esc(f.background)} (not in the channel's folder)</option>` : ''}
+            </select>
+            ${mode === '#colour' ? `<input type="color" value="${hex}" onchange="seSetFiller(${i}, 'background', this.value)">` : ''}
+            <button class="btn" onclick="seUploadFor(${i}, 'background')" title="A picture or a video from this computer">Upload picture or video…</button></div>
+          <div class="row"><span class="config-note">Sound:</span>
+            <select onchange="seSetFiller(${i}, 'audio', this.value)">
+              <option value="none" ${f.audio.toLowerCase() === 'none' ? 'selected' : ''}>silent</option>
+              ${files.audio.map(n => `<option value="${esc(n)}" ${f.audio === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+              ${audioMissing ? `<option value="${esc(f.audio)}" selected>${esc(f.audio)} (not in the channel's folder)</option>` : ''}
+            </select>
+            <button class="btn" onclick="seUploadFor(${i}, 'audio')">Upload sound…</button></div>
+          <div class="row"><span class="config-note">Texts:</span>
+            ${f.texts.map((b, j) => `<button class="btn ${j === chosen ? 'on' : ''}" onclick="se.fillerSel[${i}] = ${j}; renderSe()">${esc((b.text.split('\n')[0] || '(empty)').slice(0, 18))}</button>`).join('')}
+            <button class="btn btn-accent" onclick="seAddText(${i})">Add a text</button></div>
+          ${box ? `
+          <textarea rows="2" style="width:100%;" placeholder="What it says" oninput="seTypeText(${i}, ${chosen}, this.value)"
+            onchange="renderSe()">${esc(box.text)}</textarea>
+          <div class="row"><span class="config-note">Insert:</span>
+            ${[['countdown', 'countdown'], ['time', 'end time'], ['time12', 'end time, 12-hour'], ['next', 'next show']].map(([key, label]) =>
+              `<button class="btn" onclick="seSetText(${i}, ${chosen}, 'text', se.fillers[${i}].texts[${chosen}].text + '{${key}}')">${label}</button>`).join('')}</div>
+          <div class="row"><span class="config-note">Size:</span>
+            <input type="range" min="2" max="30" step="0.5" value="${box.size}" oninput="seSetText(${i}, ${chosen}, 'size', +this.value, false)" onchange="renderSe()">
+            <span class="config-note">Colour:</span>
+            <input type="color" value="${esc(box.color)}" onchange="seSetText(${i}, ${chosen}, 'color', this.value)"></div>
+          <div class="row"><span class="config-note">Font:</span>
+            <select onchange="seSetText(${i}, ${chosen}, 'font', this.value)">
+              ${pick(box.font, [['', 'built-in (DejaVu Sans Bold)'], ...files.fonts.map(n => [n, n]),
+                               ...(box.font && !files.fonts.includes(box.font) ? [[box.font, `${box.font} (not in the channel's folder)`]] : [])])}
+            </select>
+            <button class="btn" onclick="seUploadFor(${i}, 'font', ${chosen})" title="A .ttf or .otf font file from this computer">Upload font…</button></div>
+          <div class="row"><span class="config-note">Lines up:</span>
+            <select onchange="seSetText(${i}, ${chosen}, 'align', this.value)">${pick(box.align, [['left', 'left'], ['center', 'centred'], ['right', 'right']])}</select>
+            <label><input type="checkbox" ${box.outline ? 'checked' : ''} onchange="seSetText(${i}, ${chosen}, 'outline', this.checked)"> dark outline</label></div>
+          <div class="row"><span class="config-note">Place: across</span>
+            <input type="number" min="0" max="100" step="0.5" value="${box.x}" onchange="seSetText(${i}, ${chosen}, 'x', Math.min(100, Math.max(0, +this.value || 0)))">
+            <span class="config-note">% down</span>
+            <input type="number" min="0" max="100" step="0.5" value="${box.y}" onchange="seSetText(${i}, ${chosen}, 'y', Math.min(100, Math.max(0, +this.value || 0)))">
+            <span class="config-note">%</span>
+            <button class="btn" onclick="seSetText(${i}, ${chosen}, 'x', 50)">Centre across</button>
+            <button class="btn btn-red" onclick="seRemoveText(${i}, ${chosen})">Remove this text</button></div>` : `
+          <div class="se-help">No text: this filler is just its background.</div>`}
+        </div>
+      </div>
+      ${preview ? `<div class="se-step-rule se-filler-preview"><div><img src="${preview}" alt="The frame FFmpeg drew for ${esc(f.name)}">
+        <div class="se-help">The exact frame, as FFmpeg draws it with 1:05 to go${seIsVideo(f.background) ? ' (the first frame of the video)' : ''}.</div></div></div>` : ''}
+    </div>`;
+}
+function seSetFiller(i, key, value) {
+  se.fillers[i][key] = value;
+  delete se.fillerPreviews[i];              // it no longer shows what is set
+  renderSe();
+}
+function seSetText(i, j, key, value, redraw = true) {
+  se.fillers[i].texts[j][key] = value;
+  delete se.fillerPreviews[i];
+  if (redraw) { renderSe(); return; }
+  // A slider being dragged: change just that box, so the slider keeps hold of the pointer.
+  const el = document.querySelectorAll(`#se-canvas-${i} .se-box`)[j];
+  if (el && key === 'size') el.style.fontSize = `${value}cqh`;
+  seCheckSoon();
+}
+// Typing: the picture follows each key; the rest is redrawn when the box is left.
+function seTypeText(i, j, text) {
+  se.fillers[i].texts[j].text = text;
+  delete se.fillerPreviews[i];
+  const el = document.querySelectorAll(`#se-canvas-${i} .se-box`)[j];
+  if (el) el.textContent = text.replace(/\{(\w+)\}/g, (all, key) => SE_SAMPLES[key] ?? all) || '(empty)';
+  seCheckSoon();
+}
+function seAddText(i) {
+  const texts = se.fillers[i].texts;
+  texts.push({ ...SE_TEXT, text: 'New text', y: Math.min(90, 50 + 14 * texts.length), size: 6 });
+  se.fillerSel[i] = texts.length - 1;
+  delete se.fillerPreviews[i];
+  renderSe();
+}
+function seRemoveText(i, j) {
+  se.fillers[i].texts.splice(j, 1);
+  se.fillerSel[i] = 0;
+  delete se.fillerPreviews[i];
+  renderSe();
+}
+// Dragging a text box about the picture.
+function seBoxDown(event, i, j) {
+  event.preventDefault();
+  const box = se.fillers[i].texts[j], el = event.currentTarget;
+  const frame = document.getElementById(`se-canvas-${i}`).getBoundingClientRect();
+  const from = { x: event.clientX, y: event.clientY, bx: box.x, by: box.y };
+  const within = (v) => Math.round(Math.min(100, Math.max(0, v)) * 2) / 2;
+  const move = (e) => {
+    box.x = within(from.bx + (e.clientX - from.x) / frame.width * 100);
+    box.y = within(from.by + (e.clientY - from.y) / frame.height * 100);
+    el.style.left = `${box.x}%`; el.style.top = `${box.y}%`;
+  };
+  const drop = () => {
+    window.removeEventListener('pointermove', move);
+    se.fillerSel[i] = j;
+    delete se.fillerPreviews[i];
+    renderSe();
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', drop, { once: true });
+}
+// Take a file from this computer into the channel's folder and use it straight away.
+async function seUploadFor(i, what, j) {
+  const accept = { background: 'image/*,video/*,.mkv', audio: 'audio/*,video/*,.mkv', font: '.ttf,.otf' }[what];
+  const result = await uploadFile(se.channel, accept);
+  if (!result) return;
+  se.fillerFiles = result;
+  const list = { background: result.backgrounds, audio: result.audio, font: result.fonts }[what];
+  if (!list.includes(result.name)) { toast(`${result.name} can't be used as a ${what}`, 'error'); renderSe(); return; }
+  if (what === 'font') seSetText(i, j, 'font', result.name); else seSetFiller(i, what, result.name);
+}
+function seAddFiller() {
+  const taken = new Set(se.fillers.map(f => f.name.toLowerCase()));
+  let name = 'Stand by', n = 2;
+  while (taken.has(name.toLowerCase())) name = `Stand by ${n++}`;
+  se.fillers.push({ name, background: 'black', audio: 'none', texts: [{ ...SE_TEXT }] });
+  renderSe();
+}
+function seRemoveFiller(i) {
+  se.fillers.splice(i, 1);
+  se.fillerPreviews = {}; se.fillerSel = {};
+  renderSe();
+}
+// A filler as the console expects it: its text boxes say everything, so no separate message.
+const seFillerOut = (f) => ({ name: f.name, background: f.background, audio: f.audio, texts: f.texts });
+async function sePreviewFiller(i) {
+  try {
+    const resp = await fetch(`/api/channels/${se.channel}/filler/preview`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filler: seFillerOut(se.fillers[i]) }) });
+    if (!resp.ok) { toast((await resp.json()).error || 'Could not draw the preview', 'error'); return; }
+    se.fillerPreviews[i] = URL.createObjectURL(await resp.blob());
+    renderSe();
+  } catch { toast('Could not draw the preview', 'error'); }
+}
+function seAddPick(i, value) {
+  if (!value) return;
+  const step = se.steps[i];
+  step.from = step.from === 'all' ? [value] : [...step.from, value];
+  step.overrides = [];
+  step.file = '';
+  renderSe();
+}
+function seRemovePick(i, j) {
+  const step = se.steps[i];
+  step.from.splice(j, 1);
+  if (!step.from.length) step.from = 'all';
+  step.overrides = step.overrides.filter(o => step.from === 'all' || step.from.some(f => o.name === f || o.name.startsWith(f + '/')));
+  renderSe();
+}
+function seMoveStep(i, by) {
+  const j = i + by;
+  if (j < 0 || j >= se.steps.length) return;
+  [se.steps[i], se.steps[j]] = [se.steps[j], se.steps[i]];
+  renderSe();
+}
+function seCopyStep(i) {
+  const s = se.steps[i];
+  se.steps.splice(i + 1, 0, s.kind === 'filler' ? seFillerStep(s.seconds) : {
+                              kind: s.kind, from: s.from === 'all' ? 'all' : s.from.slice(), rotation: s.rotation,
+                              file: s.file || '', overrides: s.overrides.map(o => ({ ...o })) });
+  renderSe();
+}
+function seAddOverride(i, name) {
+  if (!name) return;
+  const step = se.steps[i];
+  step.overrides.push({ name, rule: step.rotation === 'free' ? 'round' : 'free' });
+  renderSe();
+}
+
+// ---- dry run ---------------------------------------------------------------
+
+async function seDryRun() {
+  const box = document.getElementById('se-dry');
+  box.innerHTML = '<div class="se-help">Running…</div>';
+  try {
+    const result = await api(`/api/channels/${se.channel}/schedule/dry-run`, 'POST',
+                             { form: seForm(), picks: se.dry.picks, fresh: se.dry.fresh, start: se.dry.start || null });
+    se.dry.result = result; se.dry.open = {};
+  } catch { se.dry.result = { ok: false, error: 'The dry run could not be started.' }; }
+  renderDryRun();
+}
+
+function seDryOpenAll() {
+  se.dry.result.picks.forEach((_, i) => { se.dry.open[i] = true; });
+  renderDryRun();
+}
+
+function renderDryRun() {
+  const box = document.getElementById('se-dry');
+  const result = se?.dry.result;
+  if (!box || !result) return;
+  if (!result.ok) { box.innerHTML = `<div class="se-messages"><div class="err">${esc(result.error)}</div></div>`; return; }
+
+  const why = (pick) => `
+    <div class="dry-why">
+      <div>${esc(pick.text)}</div>
+      ${pick.candidates.length > 1 ? `<table class="se-table" style="margin-top:6px;">
+        ${pick.candidates.map(c => `<tr class="${c.eligible ? '' : 'off'}">
+            <td style="width:24px;">${c.name === pick.chosen ? '&#9654;' : (c.eligible ? '&#10003;' : '&#8211;')}</td>
+            <td>${esc(c.name)}</td><td>${esc(c.status)}</td></tr>`).join('')}
+      </table>` : ''}
+      ${pick.notes.map(n => `<div class="warn">${esc(n)}</div>`).join('')}
+    </div>`;
+
+  const rows = result.picks.map((pick, i) => `
+    ${pick.skipped.map(s => `<tr class="off"><td></td><td></td><td>step ${s.step}</td>
+        <td colspan="2">skipped — ${esc(s.candidates.map(c => `${c.name}: ${c.status}`).join('; ') || s.notes.join(' '))}</td><td></td></tr>`).join('')}
+    <tr>
+      <td class="count" style="margin:0;">${i + 1}</td>
+      <td>${esc((pick.at || '').slice(5))}</td>
+      <td>${pick.filling ? '<span class="se-any">filler</span>' : `${pick.schedule ? esc(pick.schedule) + ', ' : ''}step ${pick.step}`}</td>
+      <td><strong>${esc(pick.chosen)}</strong></td>
+      <td>${pick.kind === 'filler' ? 'filler, ' : ''}${esc(pick.detail)}${pick.kind !== 'filler' && pick.seconds ? ` <span class="count">${Math.floor(pick.seconds / 60)}:${String(Math.round(pick.seconds % 60)).padStart(2, '0')}${pick.length_assumed ? ' (length assumed)' : ''}</span>` : ''}${pick.notes.length ? ' <span class="tag-missing">note</span>' : ''}</td>
+      <td style="text-align:right;"><button class="btn" style="padding:2px 8px; font-size:11px;"
+            onclick="se.dry.open[${i}] = !se.dry.open[${i}]; renderDryRun()">${se.dry.open[i] ? 'Hide' : 'Why?'}</button></td>
+    </tr>
+    ${se.dry.open[i] ? `<tr><td></td><td colspan="5">${why(pick)}</td></tr>` : ''}`).join('');
+
+  const scroll = box.querySelector('.se-scroll')?.scrollTop || 0;
+  box.innerHTML = `
+    ${result.error ? `<div class="se-messages"><div class="err">Stopped early: ${esc(result.error)}</div></div>` : ''}
+    <div class="se-help" style="margin-top:8px;">Starts at step ${result.starts_at_step}. ${result.picks.length} picks.
+      <button class="btn" style="padding:2px 8px; font-size:11px;" onclick="seDryOpenAll()">Show every reason</button></div>
+    <div class="se-scroll" style="max-height:460px;"><table class="se-table">
+      <tr><th>#</th><th>Starts</th><th>Schedule, step</th><th>Played</th><th>Episode / clip</th><th></th></tr>${rows}
+    </table></div>`;
+  box.querySelector('.se-scroll').scrollTop = scroll;
+}
+
+// ---- save ------------------------------------------------------------------
+
+async function saveScheduleEditor() {
+  const name = se.channel;
+  let result;
+  try {
+    result = await api(`/api/channels/${name}/schedule`, 'PUT', { form: seForm() });
+  } catch { toast('Save failed — check console.py logs', 'error'); return; }
+
+  if (!result.ok) {
+    se.errors = result.errors || [result.error]; showSeFeedback();
+    document.getElementById('schedule-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    toast('Not saved — see the notes at the top of the editor', 'error');
+    return;
+  }
+  toast(`${name}: schedule saved`, 'success');
+  if (result.note) toast(result.note, 'info');
+  closeScheduleEditor();
+  refreshHistory();
+  loadConfig(name, 'schedule');   // refresh the text view if it is open
+}
+
+
+// =========================================================================
+// TUNNEL (native mode)
+// =========================================================================
+
+async function tunnelAction(action) {
+  await apiAction(`/api/tunnel/${action}`, action === 'start' ? 'Tunnel starting' : 'Tunnel stopped');
+  if (document.getElementById('tunnel-panel').classList.contains('open')) setTimeout(openTunnel, 4000);
+}
+
+const TUNNEL_STATES = {
+  not_installed: 'cloudflared is not installed',
+  no_token:      'no token saved yet',
+  stopped:       'ready — not running',
+  starting:      'starting…',
+  connected:     'connected',
+  failed:        'failed',
+};
+
+async function openTunnel() {
+  let data;
+  try { data = await api('/api/tunnel'); } catch { toast('Could not load the tunnel status', 'error'); return; }
+  document.getElementById('tn-state').textContent = '— ' + (TUNNEL_STATES[data.status] || data.status);
+  document.getElementById('tn-installed').textContent = data.installed ? '— found' : '— not found';
+  document.getElementById('tn-service').textContent = `http://localhost:${data.viewer_port}`;
+  document.getElementById('tn-token-state').textContent = data.token_set ? `— a token is saved (${data.token_hint})` : '— none saved';
+  document.getElementById('tn-token').value = '';
+  document.getElementById('tn-autostart').checked = data.autostart;
+  document.getElementById('tn-public-note').textContent = data.public_url
+    ? `Links in the app use your public address, ${data.public_url}.`
+    : 'Once the tunnel works, put its hostname in Settings → Public address so each channel shows a public link to copy.';
+  document.getElementById('tn-log').textContent = data.log || '(nothing yet)';
+
+  const notes = document.getElementById('tn-messages');
+  notes.innerHTML = '';
+  if (data.status === 'failed') {
+    const d = document.createElement('div'); d.className = 'err';
+    d.textContent = `The tunnel kept stopping: ${data.detail}`;
+    notes.appendChild(d);
+  }
+  const panel = document.getElementById('tunnel-panel');
+  if (!panel.classList.contains('open')) {
+    panel.classList.add('open');
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
+async function saveTunnel() {
+  try {
+    const result = await api('/api/tunnel', 'PUT', {
+      token:     document.getElementById('tn-token').value,
+      autostart: document.getElementById('tn-autostart').checked,
+    });
+    if (!result.ok) { toast(result.error || 'Could not save', 'error'); return; }
+    toast('Tunnel set-up saved', 'success');
+    openTunnel();
+  } catch { toast('Could not save', 'error'); }
+}
+
+
+// =========================================================================
+// CHANNEL SETTINGS
+// =========================================================================
+
+let csChannel = null;
+
+async function openChannelSettings(name) {
+  let data;
+  try { data = await api(`/api/channels/${name}/settings`); } catch { toast('Could not load the channel settings', 'error'); return; }
+  csChannel = name;
+  const v = data.values;
+  const set = (id, value) => { document.getElementById(id).value = value; };
+  // A value that isn't one of a dropdown's choices (set by hand in the text
+  // editor) is added as a choice, so opening the form never changes it.
+  const choose = (id, value) => {
+    const select = document.getElementById(id);
+    if (![...select.options].some(o => o.value === value)) select.add(new Option(value, value));
+    select.value = value;
+  };
+  document.getElementById('cs-title').textContent = `Channel settings — ${name}`;
+  document.getElementById('cs-autostart').checked = !!v.autostart;
+  document.getElementById('cs-read-all-lengths').checked = !!v.read_all_lengths;
+  set('cs-gap', v.gap_between_files); set('cs-gap-slider', v.gap_between_files);
+  set('cs-media', v.media_path);
+  set('cs-crf', v.video_crf); set('cs-crf-slider', v.video_crf);
+  choose('cs-resolution', v.output_resolution);
+  choose('cs-encoder', v.video_encoder);
+  choose('cs-preset', v.video_preset);
+  choose('cs-ceiling', v.hls_max_bitrate);
+
+  const watermark = document.getElementById('cs-watermark');
+  watermark.innerHTML = '';
+  [...new Set(['', ...data.images, v.watermark])].forEach(file =>
+    watermark.add(new Option(file || '(no watermark)', file)));
+  watermark.value = v.watermark;
+  document.getElementById('cs-folder-note').textContent = `one of the image files in ${data.folder}, or upload one`;
+  choose('cs-wm-position', v.watermark_position);
+  set('cs-wm-size', v.watermark_size); set('cs-wm-size-slider', v.watermark_size);
+  set('cs-wm-opacity', v.watermark_opacity); set('cs-wm-opacity-slider', v.watermark_opacity);
+  set('cs-wm-start', v.watermark_start); set('cs-wm-end', v.watermark_end_before); set('cs-wm-fade', v.watermark_fade);
+  choose('cs-wm-on', v.watermark_on === 'all' ? 'all' : 'shows');
+  showWatermarkOptions();
+  document.getElementById('cs-save-restart').style.display = data.running ? '' : 'none';
+
+  const notes = document.getElementById('cs-messages');
+  notes.innerHTML = '';
+  const add = (text) => { const d = document.createElement('div'); d.className = 'warn'; d.textContent = text; notes.appendChild(d); };
+  if (!data.media_found) add('The media folder was not found — is the drive connected? The channel cannot start until it is.');
+  if (data.output_mode !== 'hls') add(`This channel's output mode is "${data.output_mode}". Preview, viewer pages and the gap between files are built for HLS; change OUTPUT_MODE in the Settings tab to switch.`);
+
+  const panel = document.getElementById('channel-settings');
+  panel.classList.add('open');
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function showWatermarkOptions() {
+  document.getElementById('cs-watermark-options').style.display =
+    document.getElementById('cs-watermark').value ? '' : 'none';
+}
+
+function closeChannelSettings() {
+  document.getElementById('channel-settings').classList.remove('open');
+  csChannel = null;
+}
+
+async function saveChannelSettings(restart) {
+  const name = csChannel;
+  const value = (id) => document.getElementById(id).value;
+  try {
+    const result = await api(`/api/channels/${name}/settings`, 'PUT', {
+      autostart:         document.getElementById('cs-autostart').checked,
+      read_all_lengths:  document.getElementById('cs-read-all-lengths').checked,
+      gap_between_files: value('cs-gap'),
+      media_path:        value('cs-media'),
+      output_resolution: value('cs-resolution'),
+      video_encoder:     value('cs-encoder'),
+      video_crf:         value('cs-crf'),
+      video_preset:      value('cs-preset'),
+      hls_max_bitrate:   value('cs-ceiling'),
+      watermark:          value('cs-watermark'),
+      watermark_position: value('cs-wm-position'),
+      watermark_size:     value('cs-wm-size'),
+      watermark_opacity:  value('cs-wm-opacity'),
+      watermark_start:    value('cs-wm-start'),
+      watermark_end_before: value('cs-wm-end'),
+      watermark_fade:     value('cs-wm-fade'),
+      watermark_on:       value('cs-wm-on'),
+    });
+    if (!result.ok) { toast(result.error || 'Could not save the settings', 'error'); return; }
+    loadConfig(name, 'env');   // refresh the text view if it is open
+    if (restart) {
+      toast(`${name}: settings saved — restarting`, 'success');
+      closeChannelSettings();
+      await apiAction(`/api/channels/${name}/restart`, `${name}: restarted with the new settings`);
+    } else {
+      toast(`${name}: settings saved — they apply when the channel next starts`, 'success');
+      closeChannelSettings();
+    }
+  } catch { toast('Could not save the settings', 'error'); }
+}
+
+
+// =========================================================================
+// VIEWER PAGE
+// =========================================================================
+// `pg` is the open panel's state. The words and pictures are saved to the
+// channel's page.json; the optional custom layout is its page.html.
+
+let pg = null;
+
+async function openPage(name) {
+  let data;
+  try { data = await api(`/api/channels/${name}/page`); } catch { toast('Could not load the page settings', 'error'); return; }
+  pg = { channel: name, links: data.settings.links.map(l => ({ ...l })), custom: data.custom_layout, layout: data.layout };
+
+  document.getElementById('pg-title').textContent = `Viewer page — ${name}`;
+  document.getElementById('pg-open').href = channelLinks(name)[0].url;
+  document.getElementById('pg-name').value = data.settings.title;
+  document.getElementById('pg-tagline').value = data.settings.tagline;
+  document.getElementById('pg-description').value = data.settings.description;
+  document.getElementById('pg-accent').value = data.settings.accent;
+  document.getElementById('pg-accent-pick').value = data.settings.accent || '#7c6ee6';
+  document.getElementById('pg-folder-note').textContent = `one of the image files in ${data.folder}, or upload one`;
+
+  const banner = document.getElementById('pg-banner');
+  banner.innerHTML = '';
+  ['', ...data.images].forEach(file => {
+    const option = document.createElement('option');
+    option.value = file; option.textContent = file || '(no banner)';
+    option.selected = file === data.settings.banner;
+    banner.appendChild(option);
+  });
+
+  renderPageLinks();
+  renderPageLayout();
+  const panel = document.getElementById('page-panel');
+  panel.classList.add('open');
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function closePage() {
+  document.getElementById('page-panel').classList.remove('open');
+  pg = null;
+}
+
+function renderPageLinks() {
+  const box = document.getElementById('pg-links');
+  box.innerHTML = '';
+  pg.links.forEach((link, i) => {
+    const row = document.createElement('div');
+    row.className = 'picker-row'; row.style.marginBottom = '6px';
+    const label = Object.assign(document.createElement('input'), { type: 'text', placeholder: 'Label', value: link.label });
+    label.style.maxWidth = '200px'; label.oninput = () => { pg.links[i].label = label.value; };
+    const url = Object.assign(document.createElement('input'), { type: 'text', placeholder: 'https://…', value: link.url });
+    url.oninput = () => { pg.links[i].url = url.value; };
+    const remove = Object.assign(document.createElement('button'), { className: 'btn btn-red', textContent: '✕', title: 'Remove' });
+    remove.onclick = () => { pg.links.splice(i, 1); renderPageLinks(); };
+    row.append(label, url, remove);
+    box.appendChild(row);
+  });
+}
+
+function renderPageLayout() {
+  const help = document.getElementById('pg-layout-help');
+  const box = document.getElementById('pg-layout');
+  if (!pg.custom) {
+    help.textContent = 'This channel uses the master layout (viewer.html in the TVV Man folder), shared by every channel without its own. ' +
+      'Give this channel its own copy to change its layout or add features without affecting the others.';
+    box.innerHTML = `<button class="btn" onclick="pageLayout('POST')">Give this channel its own layout</button>`;
+    return;
+  }
+  help.textContent = 'This channel has its own layout (page.html in its folder). The fields above still fill in anything marked ' +
+    'data-page="title", "tagline" or "description", data-page-src="banner", and data-page-links. Keep the <video id="video"> element and the player script.';
+  box.innerHTML = `
+    <textarea class="config-editor" id="pg-html" style="min-height:340px;" spellcheck="false"></textarea>
+    <div class="config-bar">
+      <span class="config-note">Saved separately from the fields above</span>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-amber" onclick="pageLayout('DELETE')">Go back to the master layout</button>
+        <button class="btn btn-green" onclick="pageLayout('PUT')">Save layout</button>
+      </div>
+    </div>`;
+  document.getElementById('pg-html').value = pg.layout;
+}
+
+async function pageLayout(method) {
+  if (method === 'DELETE' && !confirm(`Stop using ${pg.channel}'s own layout? It is kept as page.html.bak in the channel folder.`)) return;
+  const body = method === 'PUT' ? { html: document.getElementById('pg-html').value } : null;
+  try {
+    const result = await api(`/api/channels/${pg.channel}/page/layout`, method, body);
+    if (!result.ok) { toast(result.error || 'Could not change the layout', 'error'); return; }
+    pg.custom = result.custom_layout; pg.layout = result.layout;
+    renderPageLayout();
+    toast(method === 'PUT' ? 'Layout saved' : (pg.custom ? 'This channel now has its own layout' : 'Back to the master layout'), 'success');
+  } catch { toast('Could not change the layout', 'error'); }
+}
+
+async function savePage() {
+  try {
+    const result = await api(`/api/channels/${pg.channel}/page`, 'PUT', {
+      title:       document.getElementById('pg-name').value,
+      tagline:     document.getElementById('pg-tagline').value,
+      description: document.getElementById('pg-description').value,
+      banner:      document.getElementById('pg-banner').value,
+      accent:      document.getElementById('pg-accent').value,
+      links:       pg.links,
+    });
+    if (!result.ok) { toast(result.error || 'Could not save the page', 'error'); return; }
+    toast(`${pg.channel}: page saved — viewers see it when they next load the page`, 'success');
+  } catch { toast('Could not save the page', 'error'); }
+}
+
+
+// =========================================================================
+// PLAY HISTORY
+// =========================================================================
+// `hi` is the open panel's state: which channel, its shows, and which
+// shows are expanded to their episode lists.
+
+let hi = null;
+
+async function hiFetch(url, body) {
+  try {
+    const resp = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+    const data = await resp.json();
+    if (!data.ok) { toast(data.error || 'History request failed', 'error'); return null; }
+    return data;
+  } catch { toast('History request failed — check console.py logs', 'error'); return null; }
+}
+
+async function openHistory(name) {
+  const data = await hiFetch(`/api/channels/${name}/history`);
+  if (!data) return;
+  hi = { channel: name, shows: data.shows, groups: data.groups || [], position: data.position,
+         rotations: data.rotations || [], open: {}, openGroups: {} };
+  document.getElementById('hi-title').textContent = `Play history — ${name}`;
+  renderHistory();
+  const panel = document.getElementById('history-panel');
+  panel.classList.add('open');
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// Re-read the open panel from the server: progress moves as episodes air,
+// and what counts as "in the running order" changes when the schedule is
+// edited. Which shows are expanded, and the scroll position, are kept.
+async function refreshHistory() {
+  if (!hi) return;
+  const channel = hi.channel;
+  try {
+    const data = await (await fetch(`/api/channels/${channel}/history`)).json();
+    if (!data.ok || !hi || hi.channel !== channel) return;
+    const before = JSON.stringify([hi.shows, hi.groups, hi.position, hi.rotations]);
+    hi.shows = data.shows; hi.groups = data.groups || []; hi.position = data.position; hi.rotations = data.rotations || [];
+    if (JSON.stringify([hi.shows, hi.groups, hi.position, hi.rotations]) !== before) renderHistory();
+  } catch { /* console briefly unreachable: try again next time */ }
+}
+
+function closeHistory() {
+  document.getElementById('history-panel').classList.remove('open');
+  hi = null;
+}
+
+function renderHistory() {
+  if (!hi) return;
+  if (!hi.shows.length && !hi.groups.length) {
+    document.getElementById('hi-body').innerHTML = '<div class="se-help">None of this channel\'s shows are in its database yet. Start the channel once so it can scan the media folder.</div>';
+    return;
+  }
+  // Each list is "in the running order" first, then a divider, then what is
+  // on the channel but can't currently be reached by any step.
+  const divider = (list, i, columns, what) =>
+    (!list[i].active && (i === 0 || list[i - 1].active))
+      ? `<tr><td colspan="${columns}" class="hi-divider">${i === 0 ? 'None of these are' : 'Not'} in the running order — ${what}</td></tr>` : '';
+
+  const rows = hi.shows.map((s, i) => {
+    const episodes = hi.open[s.id];
+    const next = s.mode !== 'sequential' ? '<span class="se-any">shuffled</span>'
+      : (s.next_up ? `next: ${esc(s.next_up)}` : '<span class="se-any">all played — starts over next time</span>');
+    const head = divider(hi.shows, i, 4, 'on the channel, but no step plays them') + `
+      <tr class="${s.active ? '' : 'hi-inactive'}">
+        <td><strong>${esc(s.title)}</strong></td>
+        <td>${s.played} of ${s.total} played</td>
+        <td>${next}</td>
+        <td style="text-align:right; white-space:nowrap;">
+          <button class="btn" onclick="toggleEpisodes(${s.id})">${episodes ? 'Hide episodes' : 'Episodes'}</button>
+          <button class="btn btn-amber" onclick="historyAction(${s.id}, 'reset')" ${s.played ? '' : 'disabled'}
+            title="Clear every tick: the show starts from the beginning">Start over</button>
+        </td>
+      </tr>`;
+    if (!episodes) return head;
+    const list = episodes.map(e => `
+      <tr>
+        <td colspan="3" style="padding-left:28px;">
+          <label style="display:flex; gap:8px; align-items:center; margin:0; color:inherit; font-size:13px; cursor:pointer;">
+            <input type="checkbox" ${e.played ? 'checked' : ''} onchange="historyAction(${s.id}, 'set', ${e.id}, this.checked)">
+            <span class="count" style="margin:0; width:34px;">${e.number}</span> ${esc(e.title)}
+          </label>
+        </td>
+        <td style="text-align:right;">
+          <button class="btn" onclick="historyAction(${s.id}, 'start_from', ${e.id})"
+            title="Tick everything before this episode and untick this one and everything after">Play from here</button>
+        </td>
+      </tr>`).join('');
+    return head + `
+      <tr><td colspan="4" style="padding-left:28px;">
+        <button class="btn" onclick="historyAction(${s.id}, 'mark_all')">Tick all</button>
+        <span class="config-note" style="margin-left:8px;">ticked = already played</span>
+      </td></tr>` + list;
+  }).join('');
+
+  const groupRows = hi.groups.map((g, i) => {
+    const clips = hi.openGroups[g.id];
+    const head = divider(hi.groups, i, 4, 'set up on the channel, but no step plays them') + `
+      <tr class="${g.active ? '' : 'hi-inactive'}">
+        <td><strong>${esc(g.type)}</strong> / ${esc(g.name)}</td>
+        <td>${g.played} of ${g.total} played</td>
+        <td></td>
+        <td style="text-align:right; white-space:nowrap;">
+          <button class="btn" onclick="toggleClips(${g.id})">${clips ? 'Hide clips' : 'Clips'}</button>
+          <button class="btn btn-amber" onclick="groupAction(${g.id}, 'reset')" ${g.played ? '' : 'disabled'}
+            title="Clear every tick: any clip in this group may play again">Start over</button>
+        </td>
+      </tr>`;
+    if (!clips) return head;
+    return head + `
+      <tr><td colspan="4" style="padding-left:28px;">
+        <button class="btn" onclick="groupAction(${g.id}, 'mark_all')">Tick all</button>
+        <span class="config-note" style="margin-left:8px;">ticked = already played</span>
+      </td></tr>` + clips.map(c => `
+      <tr><td colspan="4" style="padding-left:28px;">
+        <label style="display:flex; gap:8px; align-items:center; margin:0; color:inherit; font-size:13px; cursor:pointer;">
+          <input type="checkbox" ${c.played ? 'checked' : ''} onchange="groupAction(${g.id}, 'set', ${c.id}, this.checked)">
+          ${esc(c.title)}
+        </label>
+      </td></tr>`).join('');
+  }).join('');
+
+  const scrolls = [...document.querySelectorAll('#hi-body .se-scroll')].map(el => el.scrollTop);
+  // Rotations: one block per set that steps choose from, with where each
+  // candidate stands. This is the engine's own report, so it is exactly
+  // what the next pick will see.
+  const rotations = hi.rotations.map((r, n) => `
+    <div class="se-step" style="margin-top:8px;">
+      <div class="se-step-main">
+        <strong>Step${r.steps.length > 1 ? 's' : ''} ${r.steps.join(', ')}</strong>
+        <span class="config-note" style="flex:1; min-width:240px;">${esc(r.text)}</span>
+        <button class="btn" onclick="rotationAction(${n})" title="Forget this rotation's turns: every one becomes available again">Start a new round</button>
+      </div>
+      <div class="se-step-main" style="padding-left:6px;">
+        ${r.members.map((m, j) => `<span class="se-chip" style="${m.eligible ? '' : 'opacity:.6'}" title="${esc(m.status)}">
+            ${m.eligible ? '&#10003;' : '&#8987;'} ${esc(m.name)}
+            ${m.eligible ? '' : `<span class="count" style="margin:0;">${esc(m.status)}</span>
+              <button title="Make it available now" onclick="rotationAction(${n}, ${j})">&#8634;</button>`}</span>`).join('')}
+      </div>
+    </div>`).join('');
+
+  document.getElementById('hi-body').innerHTML = `
+    <div class="se-help" style="margin:10px 0 0;">${hi.position
+        ? `Running order: step ${hi.position.next_step} of ${hi.position.steps} is next.`
+        : 'Running order: starts from step 1.'}</div>
+    ${hi.rotations.length ? `
+    <div class="se-section" style="margin-top:12px;">
+      <h3>Whose turn</h3>
+      <div class="se-help">For each step that chooses between several: who can come up next (&#10003;) and who is waiting (&#8987;).
+        This is separate from which episodes have played, and changing it doesn't touch episode ticks.</div>
+      ${rotations}
+    </div>` : ''}
+    <div class="se-section">
+    <h3>Shows</h3>
+    <div class="se-scroll" style="max-height:55vh;"><table class="se-table">
+      <tr><th>Show</th><th>Progress</th><th>Up next</th><th></th></tr>${rows}
+    </table></div>
+    </div>
+    ${hi.groups.length ? `
+    <div class="se-section">
+      <h3>Intermissions</h3>
+      <div class="se-help">Clips are picked at random from a group, among the ones that aren't ticked.
+        When a group's clips are all ticked, its settings in the schedule decide when it starts over.</div>
+      <div class="se-scroll" style="max-height:45vh;"><table class="se-table">
+        <tr><th>Type / group</th><th>Progress</th><th></th><th></th></tr>${groupRows}
+      </table></div>
+    </div>` : ''}`;
+  document.querySelectorAll('#hi-body .se-scroll').forEach((el, i) => el.scrollTop = scrolls[i] || 0);
+}
+
+// rotation: index into hi.rotations; member: index into its members, or
+// leave out to start the whole rotation afresh.
+async function rotationAction(rotation, member = null) {
+  const r = hi.rotations[rotation];
+  if (member === null && !confirm(`Start a new round for step${r.steps.length > 1 ? 's' : ''} ${r.steps.join(', ')} on ${hi.channel}? Everyone becomes available to be chosen again. Episode ticks are not changed.`)) return;
+  const ok = await hiFetch(`/api/channels/${hi.channel}/history/rotation`,
+                           { pool: r.pool, member: member === null ? null : r.members[member].key });
+  if (ok) await refreshHistory();
+}
+
+async function toggleClips(groupId) {
+  if (hi.openGroups[groupId]) { delete hi.openGroups[groupId]; renderHistory(); return; }
+  const data = await hiFetch(`/api/channels/${hi.channel}/history/group/${groupId}`);
+  if (!data) return;
+  hi.openGroups[groupId] = data.clips;
+  renderHistory();
+}
+
+async function groupAction(groupId, action, clipId = null, played = null) {
+  const group = hi.groups.find(g => g.id === groupId);
+  if (action === 'reset' && !confirm(`Clear the play history of ${group.type}/${group.name} on ${hi.channel}?`)) return;
+  const result = await hiFetch(`/api/channels/${hi.channel}/history/group/${groupId}`, { action, clip_id: clipId, played });
+  if (!result) { renderHistory(); return; }
+  if (hi.openGroups[groupId]) hi.openGroups[groupId] = result.clips;
+  group.played = result.clips.filter(c => c.played).length;
+  group.total = result.clips.length;
+  renderHistory();
+}
+
+async function toggleEpisodes(showId) {
+  if (hi.open[showId]) { delete hi.open[showId]; renderHistory(); return; }
+  const data = await hiFetch(`/api/channels/${hi.channel}/history/${showId}`);
+  if (!data) return;
+  hi.open[showId] = data.episodes;
+  renderHistory();
+}
+
+async function historyAction(showId, action, episodeId = null, played = null) {
+  const show = hi.shows.find(s => s.id === showId);
+  if (action === 'reset' && !confirm(`Clear the play history of "${show.title}" on ${hi.channel}? It will start from the beginning.`)) return;
+  const ok = await hiFetch(`/api/channels/${hi.channel}/history/${showId}`, { action, episode_id: episodeId, played });
+  if (!ok) { renderHistory(); return; }
+  // Re-read from the server rather than guessing: the totals, "up next"
+  // and (if open) the episode ticks all come back as they now are.
+  const [list, eps] = await Promise.all([
+    hiFetch(`/api/channels/${hi.channel}/history`),
+    hi.open[showId] ? hiFetch(`/api/channels/${hi.channel}/history/${showId}`) : null,
+  ]);
+  if (list) hi.shows = list.shows;
+  if (eps) hi.open[showId] = eps.episodes;
+  renderHistory();
+}
+
+
+// =========================================================================
+// PREVIEW (native mode)
+// =========================================================================
+// Shows the channel's public player page inside the console. It is the
+// exact page viewers get, so what you see here is what they see.
+
+function openPreview(name) {
+  const url = viewerUrl(name);
+  document.getElementById('preview-title').textContent = `Preview — ${name}`;
+  document.getElementById('preview-stream-url').textContent = url + 'stream.m3u8';
+  document.getElementById('preview-open').href = url;
+  document.getElementById('preview-frame').src = url;
+  const panel = document.getElementById('preview-panel');
+  panel.classList.add('open');
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function closePreview() {
+  document.getElementById('preview-frame').src = 'about:blank';  // stops playback
+  document.getElementById('preview-panel').classList.remove('open');
+}
+
+
+// =========================================================================
+// LOGS
+// =========================================================================
+
+async function loadLogs(channelName) {
+  const viewer = document.getElementById(`logs-${channelName}`);
+  const serviceSelect = document.getElementById(`log-service-${channelName}`);
+  if (!viewer) return;
+
+  const service = serviceSelect?.value || 'broadcaster';
+  viewer.textContent = 'Loading...';
+
+  try {
+    const data = await api(`/api/channels/${channelName}/logs?lines=200&service=${service}`);
+    viewer.textContent = data.stdout || data.stderr || '(no output)';
+    // Auto-scroll to bottom
+    viewer.scrollTop = viewer.scrollHeight;
+  } catch {
+    viewer.textContent = 'Failed to load logs.';
+  }
+}
+
+
+// =========================================================================
+// CONFIG EDITING
+// =========================================================================
+
+async function loadConfig(channelName, configType) {
+  const editor = document.getElementById(`${configType}-${channelName}`);
+  if (!editor) return;
+
+  const endpoint = configType === 'schedule' ? 'config/schedule' : 'config/env';
+
+  try {
+    const data = await api(`/api/channels/${channelName}/${endpoint}`);
+    editor.value = data.content || '';
+  } catch {
+    editor.value = `Failed to load ${configType === 'schedule' ? 'shows.yaml' : '.env'}`;
+  }
+}
+
+async function saveConfig(channelName, configType) {
+  const editor = document.getElementById(`${configType}-${channelName}`);
+  if (!editor) return;
+
+  const endpoint = configType === 'schedule' ? 'config/schedule' : 'config/env';
+
+  try {
+    const result = await api(`/api/channels/${channelName}/${endpoint}`, 'PUT', {
+      content: editor.value,
+    });
+
+    if (result.ok) {
+      toast(`${configType === 'schedule' ? 'shows.yaml' : '.env'} saved`, 'success');
+      if (configType === 'schedule') refreshHistory();
+      if (result.note) toast(result.note, 'info');
+    } else {
+      toast(result.error || 'Save failed', 'error');
+    }
+  } catch {
+    toast('Save failed — check console.py logs', 'error');
+  }
+}
+
+
+// =========================================================================
+// REFRESH LOOP
+// =========================================================================
+// The poll keeps status indicators fresh (green/red dots, running/stopped).
+// But it rebuilds the DOM, which destroys editor state — cursor position,
+// undo history, mid-keystroke text. The fix is simple: stop polling
+// entirely while the user is focused on any editor. Resume when they
+// click away.
+
+let editing = false;  // true when any config-editor textarea has focus
+
+async function refreshAll() {
+  await Promise.all([loadInfraStatus(), loadChannels()]);
+}
+
+// Initial load. Runtime info first — it decides which controls are drawn.
+(async () => {
+  await loadSession();
+  try {
+    runtime = await api('/api/info');
+  } catch { /* the page still works, without links and encoder filtering */ }
+  document.getElementById('new-channel-btn').style.display = '';
+  document.getElementById('tunnel-actions').style.display = '';
+  document.getElementById('quit-btn').style.display = '';
+  document.getElementById('settings-btn').style.display = '';
+  // Encoders this system doesn't have are taken out of both encoder lists.
+  if (runtime.encoders) {
+    document.querySelectorAll('#cs-encoder option, #nc-encoder option').forEach(option => {
+      if (!runtime.encoders.includes(option.value)) option.remove();
+    });
+  }
+  if (runtime.first_run) {
+    document.getElementById('wl-folder').value = runtime.channels_dir;
+    document.getElementById('welcome').classList.add('open');
+  }
+  refreshAll();
+})();
+
+// Poll — but only when not editing.
+refreshInterval = setInterval(async () => {
+  refreshHistory();     // its own panel, outside the cards: safe while typing
+  if (editing) return;  // User is typing — don't touch the DOM
+  await loadInfraStatus();
+  await loadChannels();
+}, POLL_INTERVAL_MS);
+
+// Track editor focus globally via event delegation.
+// Why focus/blur on document instead of per-textarea?
+//   Because textareas are destroyed and recreated by renderChannels().
+//   Listeners attached to specific elements would die with the old DOM.
+//   Delegation on document catches focus/blur from any future textarea.
+document.addEventListener('focusin', (e) => {
+  if (e.target.classList.contains('config-editor')) {
+    editing = true;
+  }
+});
+
+document.addEventListener('focusout', (e) => {
+  if (e.target.classList.contains('config-editor')) {
+    editing = false;
+    // Refresh immediately on blur so status catches up
+    // after the editing pause.
+    refreshAll();
+  }
+});
+
+// Tab key in textareas inserts a tab instead of moving focus.
+// This makes YAML editing much less painful.
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab' && e.target.classList.contains('config-editor')) {
+    e.preventDefault();
+    const ta = e.target;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    ta.value = ta.value.substring(0, start) + '  ' + ta.value.substring(end);
+    ta.selectionStart = ta.selectionEnd = start + 2;
+  }
+});
+</script>
+</body>
+</html>

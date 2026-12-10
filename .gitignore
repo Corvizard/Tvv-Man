@@ -1,0 +1,37 @@
+# TVV Man — only the program goes into the repository.
+#
+# Everything at the top level is left out unless it is named below, so
+# channel folders, settings, tokens, logs, builds and Python environments
+# made by running TVV Man from this folder can never be committed by
+# accident. Add a line here when a new source file or folder is added.
+/*
+
+!/.gitignore
+!/*.py
+!/console.html
+!/viewer.html
+!/requirements.txt
+!/README.md
+!/QUICKSTART.md
+!/DOCUMENTATION.md
+!/CONFIGURATION.md
+!/CONTRIBUTING.md
+!/SECURITY.md
+!/LICENSE
+!/THIRD-PARTY-NOTICES.md
+!/licenses/
+!/screenshots/
+!/engine/
+!/packaging/
+!/tests/
+!/.github/
+
+# Secrets, wherever they turn up (a tunnel token lives in .env).
+.env
+.env.*
+
+# Made by running or testing.
+__pycache__/
+*.py[cod]
+*.log
+test_staging.db

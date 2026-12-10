@@ -1,0 +1,126 @@
+name: Build the program
+
+# The builds must be made on the system they run on: the Windows program on
+# Windows, the AppImage on an older Linux (its glibc is not bundled). This
+# workflow runs the same scripts as a local build, keeps both files as
+# artifacts, and attaches them to a release.
+#
+# Run it by hand from the Actions tab, or push a tag: the release gets both.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Attach the builds to this release tag (empty: artifacts only)"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write            # attach the builds to the release
+
+jobs:
+  windows:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      # The build script uses .venv-win when it is there; make it from the
+      # Python this workflow installed instead of the runner's default.
+      - name: Python environment
+        run: python -m venv .venv-win
+
+      # The build bundles FFmpeg from PATH: a static build, as the script
+      # checks. This is the GPL build, which collect_licenses.py records.
+      # Pinned to an exact release on purpose: the nightly (master-latest)
+      # N-128560 of 2026-11-07 hung mid-encode in production with no error,
+      # while 9.0.2 ran the same commands for a month. Change the version
+      # here (and the hash) only after running a release build on the server.
+      - name: FFmpeg for the build to bundle
+        shell: pwsh
+        run: |
+          $url = "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-full_build.zip"
+          # The release's own SHA-256 (GitHub shows it beside each file): the
+          # zip people download must hold exactly the FFmpeg that was tested.
+          $sha256 = "759d0a9831c436a0eb331ad36f236c06cb04aaa0005da46571f0e9d3d9206f6b"
+          Invoke-WebRequest -Uri $url -OutFile ffmpeg.zip
+          if ((Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash -ne $sha256) { throw "FFmpeg download: checksum mismatch" }
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg
+          $exe = Get-ChildItem ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          Add-Content -Path $env:GITHUB_PATH -Value $exe.Directory.FullName
+          & $exe.FullName -version
+
+      - name: Build (tests, program, licences, zip)
+        shell: cmd
+        run: packaging\build_windows.bat
+
+      - name: Keep the zip
+        uses: actions/upload-artifact@v7
+        with:
+          name: TVV_Man-windows
+          path: dist/TVV_Man-windows.zip
+
+  linux:
+    # Ubuntu 22.04 has glibc 2.35. The AppImage uses the system's glibc, so
+    # building on the oldest system you want to support is what makes it run
+    # on newer ones too. Its Python 3.10 is the system one, for the same reason.
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the AppImage
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-venv
+          python3 -m venv .venv
+          .venv/bin/pip install -q --upgrade pip
+          .venv/bin/pip install -q -r requirements.txt "pyinstaller>=6.10,<7" "python-xlib>=0.33,<0.34"
+          bash packaging/build_appimage.sh
+
+      - name: It starts
+        run: |
+          TVVMAN_HOME="$(mktemp -d)" CONSOLE_PORT=9292 \
+            timeout 30 ./dist/TVV_Man-x86_64.AppImage --appimage-extract-and-run --no-window &
+          for i in $(seq 1 40); do
+            if curl -sf -o /dev/null http://127.0.0.1:9292/api/channels; then
+              echo "starts and serves the console"
+              exit 0
+            fi
+            sleep 0.5
+          done
+          echo "did not start"
+          exit 1
+
+      - name: Keep the AppImage
+        uses: actions/upload-artifact@v7
+        with:
+          name: TVV_Man-linux
+          path: dist/TVV_Man-x86_64.AppImage
+
+  release:
+    needs: [windows, linux]
+    if: github.ref_type == 'tag' || inputs.release_tag != ''
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Attach to the release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          files: |
+            artifacts/TVV_Man-windows.zip
+            artifacts/TVV_Man-x86_64.AppImage
+          overwrite_files: true

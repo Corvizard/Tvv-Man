@@ -1,0 +1,10 @@
+# Ranges, not exact versions: fixes arrive, a new major version (which may
+# change behaviour) doesn't until it has been tried. Flask 3.1 is needed for
+# the per-request size limit (access.py); waitress 3.0.1 has a security fix.
+flask>=3.1,<4
+pyyaml>=6,<7
+waitress>=3.0.1,<4
+
+# Tray icon (optional — TVV Man runs without them, just with no icon)
+pystray>=0.19,<0.20
+pillow>=10,<14
